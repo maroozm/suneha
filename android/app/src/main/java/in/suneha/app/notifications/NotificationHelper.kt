@@ -20,7 +20,15 @@ object NotificationHelper {
     const val CHANNEL_RESULTS = "suneha_results"
     const val CHANNEL_EXAM_UPDATES = "suneha_exam_updates"
     const val CHANNEL_GENERAL = "suneha_general"
-    private const val GROUP_KEY = "in.suneha.app.NOTICE_GROUP"
+    const val DEFAULT_GROUP_KEY = "in.suneha.app.NOTICE_GROUP"
+    const val EXTRA_NOTICE_ID = "notice_id"
+
+    private val KNOWN_CHANNELS = setOf(
+        CHANNEL_ADVERTISEMENTS,
+        CHANNEL_RESULTS,
+        CHANNEL_EXAM_UPDATES,
+        CHANNEL_GENERAL,
+    )
 
     fun createChannels(context: Context) {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
@@ -64,39 +72,80 @@ object NotificationHelper {
         else -> CHANNEL_GENERAL
     }
 
-    fun showNotices(context: Context, notices: List<NoticeItem>) {
-        if (notices.isEmpty()) return
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS)
-            != PackageManager.PERMISSION_GRANTED
-        ) {
-            return
+    private fun hasNotificationPermission(context: Context): Boolean {
+        return Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
+            PackageManager.PERMISSION_GRANTED
+    }
+
+    private fun buildContentIntent(context: Context, noticeId: String): PendingIntent {
+        val intent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                Intent.FLAG_ACTIVITY_SINGLE_TOP
+            if (noticeId.isNotEmpty()) {
+                putExtra(EXTRA_NOTICE_ID, noticeId)
+            }
+        }
+        val requestCode = if (noticeId.isNotEmpty()) noticeId.hashCode() else 0
+        return PendingIntent.getActivity(
+            context,
+            requestCode,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+    }
+
+    fun showPushNotification(
+        context: Context,
+        noticeId: String,
+        title: String,
+        body: String,
+        channelId: String,
+        groupKey: String = DEFAULT_GROUP_KEY,
+    ) {
+        if (!hasNotificationPermission(context)) return
+
+        val resolvedChannel = if (channelId in KNOWN_CHANNELS) channelId else CHANNEL_GENERAL
+        val pendingIntent = buildContentIntent(context, noticeId)
+
+        val builder = NotificationCompat.Builder(context, resolvedChannel)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setGroup(groupKey)
+            .setAutoCancel(true)
+            .setContentIntent(pendingIntent)
+        if (body.isNotBlank()) {
+            builder.setStyle(NotificationCompat.BigTextStyle().bigText(body))
         }
 
         val manager = NotificationManagerCompat.from(context)
-        notices.take(5).forEach { notice ->
-            val intent = Intent(context, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-                putExtra("notice_id", notice.id)
-            }
-            val pendingIntent = PendingIntent.getActivity(
-                context,
-                notice.id.hashCode(),
-                intent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-            )
+        if (noticeId.isNotEmpty()) {
+            // Matches FCM system-tray (tag = notice_id, id = 0) to deduplicate cleanly
+            manager.notify(noticeId, 0, builder.build())
+        } else {
+            manager.notify(title.hashCode(), builder.build())
+        }
+    }
 
+    fun showNotices(context: Context, notices: List<NoticeItem>) {
+        if (notices.isEmpty() || !hasNotificationPermission(context)) return
+
+        val manager = NotificationManagerCompat.from(context)
+        notices.take(5).forEach { notice ->
+            val pendingIntent = buildContentIntent(context, notice.id)
             val notification = NotificationCompat.Builder(context, channelForCategory(notice.category))
                 .setSmallIcon(R.drawable.ic_notification)
                 .setContentTitle(notice.notificationTitle)
                 .setContentText(notice.oneLineSummary)
                 .setStyle(NotificationCompat.BigTextStyle().bigText(notice.oneLineSummary))
-                .setGroup(GROUP_KEY)
+                .setGroup(DEFAULT_GROUP_KEY)
                 .setAutoCancel(true)
                 .setContentIntent(pendingIntent)
                 .build()
 
-            manager.notify(notice.id.hashCode(), notification)
+            manager.notify(notice.id, 0, notification)
         }
 
         if (notices.size > 1) {
@@ -104,7 +153,7 @@ object NotificationHelper {
                 .setSmallIcon(R.drawable.ic_notification)
                 .setContentTitle("${notices.size} new JKSSB updates")
                 .setContentText(notices.joinToString(" • ") { it.notificationTitle })
-                .setGroup(GROUP_KEY)
+                .setGroup(DEFAULT_GROUP_KEY)
                 .setGroupSummary(true)
                 .setAutoCancel(true)
                 .build()

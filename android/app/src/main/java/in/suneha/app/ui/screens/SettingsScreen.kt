@@ -36,6 +36,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -47,6 +48,7 @@ import androidx.core.content.ContextCompat
 import `in`.suneha.app.BuildConfig
 import `in`.suneha.app.data.store.ThemeMode
 import `in`.suneha.app.data.store.UserPreferences
+import `in`.suneha.app.notifications.FcmTopicManager
 import `in`.suneha.app.ui.SunehaUiState
 
 private val ALERT_CATEGORIES = listOf(
@@ -54,9 +56,13 @@ private val ALERT_CATEGORIES = listOf(
     "date_extension" to "Deadline Extensions",
     "selection_list" to "Selection Lists",
     "waiting_list" to "Waiting Lists",
+    "result" to "Results",
     "exam_update" to "Exam Dates & Postponements",
+    "admit_card" to "Admit Cards",
     "dv_notice" to "Document Verification (DV)",
     "answer_key" to "Answer Keys",
+    "syllabus" to "Syllabi",
+    "general" to "General Notices",
 )
 
 @Composable
@@ -159,10 +165,15 @@ fun SettingsScreen(
 
         // Notifications Card
         item(key = "alerts") {
+            val fcmActive = remember(context) { FcmTopicManager.isFcmAvailable(context) }
             SettingsCard(title = "Alerts & Categories", icon = Icons.Rounded.NotificationsActive) {
                 ToggleRow(
-                    title = "Background Notice Alerts",
-                    subtitle = "Checks for new JKSSB updates every 30 min",
+                    title = if (fcmActive) "Instant Push Alerts" else "Background Notice Alerts",
+                    subtitle = if (fcmActive) {
+                        "Real-time FCM topic alerts • 6h background fallback"
+                    } else {
+                        "Checks for new JKSSB updates every 30 min"
+                    },
                     checked = prefs.notificationsEnabled,
                     onCheckedChange = { enable ->
                         if (enable && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&

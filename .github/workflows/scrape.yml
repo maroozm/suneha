@@ -2,8 +2,8 @@ name: Scrape & Sync
 
 on:
   schedule:
-    # Poll portals every 15 minutes
-    - cron: "*/15 * * * *"
+    # Safety-net fallback behind the Cloudflare Worker */3 * * * * HEAD watcher
+    - cron: "*/30 * * * *"
   workflow_dispatch:
     inputs:
       dry_run:

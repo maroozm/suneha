@@ -10,10 +10,12 @@ import `in`.suneha.app.data.model.OfficialSource
 import `in`.suneha.app.data.store.SettingsStore
 import `in`.suneha.app.data.store.ThemeMode
 import `in`.suneha.app.data.store.UserPreferences
+import `in`.suneha.app.notifications.FcmTopicManager
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -31,6 +33,9 @@ data class SunehaUiState(
     val cachedPdfIds: Set<String> = emptySet(),
     val cacheStats: CacheStats = CacheStats(0, 0L),
     val activePdfLoadingId: String? = null,
+    val deepLinkNotice: NoticeItem? = null,
+    val deepLinkLoadingId: String? = null,
+    val deepLinkError: String? = null,
 )
 
 class SunehaViewModel(application: Application) : AndroidViewModel(application) {
@@ -144,14 +149,73 @@ class SunehaViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun setNotificationsEnabled(enabled: Boolean) {
-        viewModelScope.launch { settingsStore.setNotificationsEnabled(enabled) }
+        viewModelScope.launch {
+            settingsStore.setNotificationsEnabled(enabled)
+            val updated = settingsStore.preferences.first()
+            FcmTopicManager.syncSubscriptions(
+                context = getApplication(),
+                notificationsEnabled = updated.notificationsEnabled,
+                enabledCategories = updated.enabledAlertCategories,
+            )
+        }
     }
 
     fun toggleAlertCategory(category: String) {
-        viewModelScope.launch { settingsStore.toggleAlertCategory(category) }
+        viewModelScope.launch {
+            settingsStore.toggleAlertCategory(category)
+            val updated = settingsStore.preferences.first()
+            FcmTopicManager.updateCategorySubscription(
+                context = getApplication(),
+                category = category,
+                shouldSubscribe = updated.notificationsEnabled && category in updated.enabledAlertCategories,
+            )
+        }
     }
 
-    fun findNotice(id: String): NoticeItem? = _uiState.value.notices.firstOrNull { it.id == id }
+    fun findNotice(id: String): NoticeItem? =
+        _uiState.value.notices.firstOrNull { it.id == id }
+            ?: _uiState.value.deepLinkNotice?.takeIf { it.id == id }
+
+    fun ensureNoticeLoaded(noticeId: String) {
+        viewModelScope.launch {
+            settingsStore.markSeenNoticeIds(setOf(noticeId))
+            if (findNotice(noticeId) != null) {
+                _uiState.update { it.copy(deepLinkLoadingId = null, deepLinkError = null) }
+                return@launch
+            }
+            _uiState.update { it.copy(deepLinkLoadingId = noticeId, deepLinkError = null) }
+            runCatching {
+                repository.fetchNoticeById(noticeId)
+            }.onSuccess { notice ->
+                val isPdfCached = repository.getCachedPdfFile(notice.id) != null
+                _uiState.update { state ->
+                    val mergedNotices = if (state.notices.any { it.id == notice.id }) {
+                        state.notices
+                    } else {
+                        listOf(notice) + state.notices
+                    }
+                    state.copy(
+                        notices = mergedNotices,
+                        cachedPdfIds = if (isPdfCached) state.cachedPdfIds + notice.id else state.cachedPdfIds,
+                        deepLinkNotice = notice,
+                        deepLinkLoadingId = null,
+                        deepLinkError = null,
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        deepLinkLoadingId = null,
+                        deepLinkError = err.message ?: "Unable to load notice",
+                    )
+                }
+            }
+        }
+    }
+
+    fun clearDeepLinkError() {
+        _uiState.update { it.copy(deepLinkLoadingId = null, deepLinkError = null) }
+    }
 
     fun getCachedPdfFile(noticeId: String): File? = repository.getCachedPdfFile(noticeId)
 

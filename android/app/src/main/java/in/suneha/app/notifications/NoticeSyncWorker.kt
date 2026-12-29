@@ -48,17 +48,32 @@ class NoticeSyncWorker(
 
     companion object {
         private const val WORK_NAME = "suneha_periodic_notice_sync"
+        private const val FCM_FALLBACK_INTERVAL_HOURS = 6L
+        private const val POLLING_ONLY_INTERVAL_MINUTES = 30L
 
         fun schedule(context: Context) {
             val constraints = Constraints.Builder()
                 .setRequiredNetworkType(NetworkType.CONNECTED)
                 .build()
-            val request = PeriodicWorkRequestBuilder<NoticeSyncWorker>(30, TimeUnit.MINUTES)
-                .setConstraints(constraints)
-                .build()
+            val fcmActive = FcmTopicManager.isFcmAvailable(context)
+            val request = if (fcmActive) {
+                PeriodicWorkRequestBuilder<NoticeSyncWorker>(
+                    FCM_FALLBACK_INTERVAL_HOURS,
+                    TimeUnit.HOURS,
+                )
+                    .setConstraints(constraints)
+                    .build()
+            } else {
+                PeriodicWorkRequestBuilder<NoticeSyncWorker>(
+                    POLLING_ONLY_INTERVAL_MINUTES,
+                    TimeUnit.MINUTES,
+                )
+                    .setConstraints(constraints)
+                    .build()
+            }
             WorkManager.getInstance(context).enqueueUniquePeriodicWork(
                 WORK_NAME,
-                ExistingPeriodicWorkPolicy.KEEP,
+                ExistingPeriodicWorkPolicy.UPDATE,
                 request,
             )
         }

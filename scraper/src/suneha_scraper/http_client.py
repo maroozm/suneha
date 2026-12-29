@@ -54,6 +54,7 @@ class PageFetchResult:
     html: str | None
     last_modified: str | None
     etag: str | None
+    content_length: int | None = None
 
 
 @dataclass(frozen=True)
@@ -69,6 +70,13 @@ def create_http_client(timeout_seconds: float = 30.0) -> httpx.Client:
         verify=build_ssl_context(),
         headers={"User-Agent": USER_AGENT},
     )
+
+
+def _parse_content_length(raw: str | None) -> int | None:
+    if not raw:
+        return None
+    cleaned = raw.strip()
+    return int(cleaned) if cleaned.isdigit() else None
 
 
 def fetch_page(
@@ -89,12 +97,14 @@ def fetch_page(
     for attempt in range(1, retries + 1):
         try:
             resp = client.get(url, headers=headers)
+            content_length = _parse_content_length(resp.headers.get("Content-Length"))
             if resp.status_code == 304:
                 return PageFetchResult(
                     not_modified=True,
                     html=None,
                     last_modified=resp.headers.get("Last-Modified") or last_modified,
                     etag=resp.headers.get("ETag") or etag,
+                    content_length=content_length,
                 )
             resp.raise_for_status()
             return PageFetchResult(
@@ -102,6 +112,7 @@ def fetch_page(
                 html=resp.text,
                 last_modified=resp.headers.get("Last-Modified"),
                 etag=resp.headers.get("ETag"),
+                content_length=content_length,
             )
         except (httpx.HTTPError, httpx.TimeoutException) as exc:
             last_exc = exc
