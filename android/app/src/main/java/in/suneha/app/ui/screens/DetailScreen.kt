@@ -284,68 +284,103 @@ fun DetailScreen(
             }
 
             item(key = "actions") {
+                val hasCachedPdfAvailable = isPdfCached || !notice.cachedPdfUrl.isNullOrBlank()
+                val openOfficialLink: () -> Unit = {
+                    runCatching {
+                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(notice.officialUrl)))
+                    }.onFailure {
+                        Toast.makeText(context, "Could not open browser", Toast.LENGTH_SHORT).show()
+                    }
+                }
+
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(
-                        onClick = onOpenCachedPdf,
-                        enabled = !isPdfDownloading,
-                        shape = RoundedCornerShape(18.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = accent,
-                            contentColor = onAccent,
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(46.dp),
-                    ) {
-                        if (isPdfDownloading) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(18.dp),
-                                strokeWidth = 2.dp,
-                                color = onAccent,
+                    if (hasCachedPdfAvailable) {
+                        Button(
+                            onClick = onOpenCachedPdf,
+                            enabled = !isPdfDownloading,
+                            shape = RoundedCornerShape(18.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = accent,
+                                contentColor = onAccent,
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(46.dp),
+                        ) {
+                            if (isPdfDownloading) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp,
+                                    color = onAccent,
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    "Downloading cached PDF...",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            } else {
+                                Icon(
+                                    Icons.Rounded.PictureAsPdf,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = if (isPdfCached) "Read Cached PDF (Offline)" else "Download & Read PDF",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
+                        }
+
+                        OutlinedButton(
+                            onClick = openOfficialLink,
+                            shape = RoundedCornerShape(18.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(42.dp),
+                        ) {
+                            Icon(
+                                Icons.AutoMirrored.Rounded.OpenInNew,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
                             )
                             Spacer(Modifier.width(8.dp))
                             Text(
-                                "Downloading cached PDF...",
+                                "Open Official JKSSB PDF Link",
                                 style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
                             )
-                        } else {
+                        }
+                    } else {
+                        Button(
+                            onClick = openOfficialLink,
+                            shape = RoundedCornerShape(18.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = accent,
+                                contentColor = onAccent,
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(46.dp),
+                        ) {
                             Icon(
-                                Icons.Rounded.PictureAsPdf,
+                                Icons.AutoMirrored.Rounded.OpenInNew,
                                 contentDescription = null,
                                 modifier = Modifier.size(18.dp),
                             )
                             Spacer(Modifier.width(8.dp))
                             Text(
-                                text = if (isPdfCached) "Read Cached PDF (Offline)" else "Download & Read PDF",
+                                "Open Official PDF on JKSSB",
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.Bold,
                             )
                         }
-                    }
-
-                    OutlinedButton(
-                        onClick = {
-                            runCatching {
-                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(notice.officialUrl)))
-                            }.onFailure {
-                                Toast.makeText(context, "Could not open browser", Toast.LENGTH_SHORT).show()
-                            }
-                        },
-                        shape = RoundedCornerShape(18.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(42.dp),
-                    ) {
-                        Icon(
-                            Icons.AutoMirrored.Rounded.OpenInNew,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Spacer(Modifier.width(8.dp))
                         Text(
-                            "Open Official JKSSB PDF Link",
-                            style = MaterialTheme.typography.labelLarge,
+                            text = "Archived notice — opens directly from jkssb.nic.in",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 4.dp),
                         )
                     }
 

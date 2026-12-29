@@ -10,6 +10,7 @@ from typing import Any
 
 from google import genai
 from google.genai import types
+from pydantic import BaseModel, Field
 
 from suneha_scraper.models import NoticeSummary, PdfInspection, ScrapedNotice
 from suneha_scraper.pdf_utils import trim_pdf_pages
@@ -167,36 +168,116 @@ def should_trim_for_privacy(notice: ScrapedNotice) -> bool:
     return notice.hint_category in PII_SENSITIVE_CATEGORIES
 
 
+METADATA_BATCH_SYSTEM_PROMPT = """You extract structured, accurate metadata from official Indian/J&K government recruitment & exam notice titles and filenames (such as JKSSB advertisements, selection lists, waiting lists, exam updates, admit cards, answer keys, DV notices, syllabi, results, and date extensions).
+
+Rules:
+1. Be strictly factual based ONLY on each notice's raw title, filename, and hint date. NEVER invent apply dates, fees, or post counts not stated in the title. Leave unknown optional fields as null (or empty list).
+2. Return an item for EVERY `notice_id` passed in the batch, preserving exact `notice_id` strings.
+3. Keep `issued_date` (and `event_date` if an explicit exam/DV date is stated in the title) in strict `YYYY-MM-DD` format (use the provided `hint_date` for `issued_date` unless a clearly different issuance date is stated).
+4. Keep `notification_title` under 65 characters and immediately informative (e.g. "JKSSB Final Selection List: Electrician (Information Dept)" or "JKSSB Provisional Answer Key: Field Assistant").
+5. Keep `one_line_summary` under 180 characters, packing the highest-value facts (action, post name, department/cadre, referenced advt number).
+6. Provide 2 to 4 concise factual `highlights` strings and a clean 1-3 sentence `detailed_summary` reminding students to open the official JKSSB PDF link for full details.
+"""
+
+
+class BatchNoticeSummaryItem(NoticeSummary):
+    notice_id: str = Field(description="Exact notice_id copied from the input item.")
+
+
+class BatchNoticeSummaryResponse(BaseModel):
+    items: list[BatchNoticeSummaryItem]
+
+
+_LEADING_BOILERPLATE_RE = re.compile(
+    r"^(?:notification|notice)\s+regarding\s+|^issuance\s+of\s+",
+    re.IGNORECASE,
+)
+_POST_COUNT_RE = re.compile(r"\bfor\s+(\d{1,5})\s+posts?\b", re.IGNORECASE)
+_DEPT_RE = re.compile(
+    r"\b((?:Forest,\s+)?(?:[A-Z][A-Za-z&()/.-]*(?:\s+(?:&|and))?\s+){1,5}Department)\b",
+)
+_CADRE_RE = re.compile(
+    r"\b(UT\s+Cadre|Divisional\s+Cadre(?:\s+(?:Jammu|Kashmir))?|Division\s+Cadre(?:\s+(?:Jammu|Kashmir))?|District\s+Cadre(?:,?\s+[A-Z][a-zA-Z]+)?)\b",
+    re.IGNORECASE,
+)
+
+
 def build_fallback_summary(
     notice: ScrapedNotice,
     pdf: PdfInspection | None = None,
 ) -> NoticeSummary:
-    """Deterministic fallback when GEMINI_API_KEY is unset or Gemini fails."""
+    """Deterministic metadata parser when GEMINI_API_KEY is unset or Gemini fails."""
     clean_title = re.sub(r"\s+", " ", notice.raw_title).strip()
     advt_match = re.search(r"\b(\d{1,2}\s+of\s+20\d{2})\b", clean_title, re.IGNORECASE)
     advt_number = advt_match.group(1) if advt_match else None
 
+    posts_match = _POST_COUNT_RE.search(clean_title)
+    total_posts = int(posts_match.group(1)) if posts_match and int(posts_match.group(1)) > 0 else None
+
+    departments: list[str] = []
+    for m in _DEPT_RE.finditer(clean_title):
+        dept = re.sub(r"\s+", " ", m.group(1)).strip(" ,.-")
+        lower_dept = dept.lower()
+        if any(
+            bad in lower_dept
+            for bad in ("various department", "belonging to", "posts in", "post of")
+        ):
+            continue
+        if dept not in departments:
+            departments.append(dept)
+        if len(departments) >= 3:
+            break
+
+    cadres: list[str] = []
+    for m in _CADRE_RE.finditer(clean_title):
+        cadre = re.sub(r"\s+", " ", m.group(1)).strip(" ,.-")
+        if cadre not in cadres:
+            cadres.append(cadre)
+        if len(cadres) >= 3:
+            break
+
     prefix = notice.site_key.upper()
-    if len(clean_title) <= 56:
-        notif_title = f"{prefix}: {clean_title}"
+    concise_title = _LEADING_BOILERPLATE_RE.sub("", clean_title).strip()
+    if concise_title:
+        concise_title = concise_title[0].upper() + concise_title[1:]
     else:
-        notif_title = f"{prefix}: {clean_title[:52].rstrip()}..."
+        concise_title = clean_title
+
+    if len(concise_title) <= 56:
+        notif_title = f"{prefix}: {concise_title}"
+    else:
+        notif_title = f"{prefix}: {concise_title[:52].rstrip()}..."
 
     one_liner = clean_title[:175] + ("..." if len(clean_title) > 175 else "")
     highlights = [f"Source: {prefix} official portal"]
+    if advt_number:
+        highlights.append(f"Advt No: {advt_number}")
+    if total_posts:
+        highlights.append(f"Posts mentioned: {total_posts}")
+    if departments:
+        highlights.append(f"Department: {', '.join(departments[:2])}")
     if notice.hint_date:
-        highlights.append(f"Date: {notice.hint_date}")
+        highlights.append(f"Issued: {notice.hint_date}")
     if pdf and pdf.page_count:
         highlights.append(f"PDF: {pdf.page_count} page(s)")
+
+    footer = (
+        "Open the cached PDF for full official details."
+        if pdf is not None
+        else "Open the official JKSSB PDF link for full details."
+    )
 
     return NoticeSummary(
         category=notice.hint_category,
         advt_number=advt_number,
         issued_date=notice.hint_date,
+        total_posts=total_posts,
+        departments=departments,
+        cadres=cadres,
         notification_title=notif_title,
         one_line_summary=one_liner,
-        detailed_summary=f"{clean_title}\n\nOpen the cached PDF for full official details.",
-        highlights=highlights,
+        detailed_summary=f"{clean_title}\n\n{footer}",
+        highlights=highlights[:6],
     )
 
 
@@ -389,3 +470,116 @@ class GeminiSummarizer:
                     os.unlink(tmp_path)
                 except OSError:
                     pass
+
+    def summarize_metadata_batch(
+        self,
+        notices: list[ScrapedNotice],
+        batch_size: int = 25,
+    ) -> dict[str, tuple[NoticeSummary, str | None]]:
+        """Summarize notices from their titles & filenames without downloading PDFs.
+
+        Returns `dict[notice_id, (NoticeSummary, model_name_if_ai_else_None)]`.
+        """
+        results: dict[str, tuple[NoticeSummary, str | None]] = {}
+        if not notices:
+            return results
+
+        for start in range(0, len(notices), batch_size):
+            chunk = notices[start : start + batch_size]
+            by_id = {n.id: n for n in chunk}
+            lines = []
+            for n in chunk:
+                filename = n.official_url.rsplit("/", 1)[-1]
+                lines.append(
+                    f"- notice_id: {n.id}\n"
+                    f"  portal: {n.site_key.upper()}\n"
+                    f"  hint_category: {n.hint_category}\n"
+                    f"  hint_date: {n.hint_date or 'unknown'}\n"
+                    f"  pdf_filename: {filename}\n"
+                    f"  raw_title: {n.raw_title}"
+                )
+            prompt = (
+                "Extract structured JSON metadata for each of the following official notices "
+                "(metadata-only archive mode; PDFs are linked directly on the official portal):\n\n"
+                + "\n".join(lines)
+            )
+
+            candidates = [m for m in self._discover_candidates() if m not in self._retired_models]
+            used_model: str | None = None
+            parsed_batch: BatchNoticeSummaryResponse | None = None
+
+            if candidates:
+                for attempt_idx, model_name in enumerate(candidates[:MAX_FAILOVER_ATTEMPTS]):
+                    if attempt_idx == 0:
+                        self._wait_for_rate_limit()
+                    try:
+                        response = self._client.models.generate_content(
+                            model=model_name,
+                            contents=[prompt],
+                            config=types.GenerateContentConfig(
+                                system_instruction=METADATA_BATCH_SYSTEM_PROMPT,
+                                response_mime_type="application/json",
+                                response_schema=BatchNoticeSummaryResponse,
+                                temperature=0.1,
+                            ),
+                        )
+                        self._last_call_monotonic = time.monotonic()
+                        if not response.text:
+                            raise ValueError(f"Gemini model '{model_name}' returned empty batch")
+                        parsed_batch = BatchNoticeSummaryResponse.model_validate_json(response.text)
+                        used_model = model_name
+                        self.last_used_model = model_name
+                        if self._candidate_models and self._candidate_models[0] != model_name:
+                            self._candidate_models = [model_name] + [
+                                m for m in self._candidate_models if m != model_name
+                            ]
+                        break
+                    except Exception as exc:
+                        err_lower = str(exc).lower()
+                        if any(
+                            tok in err_lower
+                            for tok in ("404", "not_found", "no longer available", "deprecated")
+                        ):
+                            self._retired_models.add(model_name)
+                        if not _is_model_failover_error(exc):
+                            logger.error("Gemini batch metadata extraction failed: %s", exc)
+                            break
+                        logger.warning(
+                            "Gemini model '%s' failed on metadata batch (%s); failing over...",
+                            model_name,
+                            exc,
+                        )
+                        if "429" in err_lower or "resource_exhausted" in err_lower:
+                            self._last_call_monotonic = time.monotonic()
+                            self._wait_for_rate_limit()
+
+            if parsed_batch is not None and used_model is not None:
+                for item in parsed_batch.items:
+                    src = by_id.get(item.notice_id)
+                    if src is None:
+                        continue
+                    summary = NoticeSummary(
+                        category=item.category,
+                        advt_number=item.advt_number,
+                        issued_date=item.issued_date or src.hint_date,
+                        apply_start_date=item.apply_start_date,
+                        apply_end_date=item.apply_end_date,
+                        event_date=item.event_date,
+                        total_posts=item.total_posts,
+                        fee_summary=item.fee_summary,
+                        departments=item.departments,
+                        qualifications=item.qualifications,
+                        cadres=item.cadres,
+                        notification_title=item.notification_title.strip()[:80],
+                        one_line_summary=item.one_line_summary.strip()[:220],
+                        detailed_summary=item.detailed_summary,
+                        highlights=item.highlights,
+                    )
+                    results[src.id] = (summary, used_model)
+
+            # Fill any items missing from the AI batch with deterministic metadata parsing
+            for n in chunk:
+                if n.id not in results:
+                    results[n.id] = (build_fallback_summary(n, pdf=None), None)
+
+        return results
