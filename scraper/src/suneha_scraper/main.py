@@ -93,6 +93,7 @@ def run_dry_run(
                         print(
                             f"      dates: issued={summary.issued_date} "
                             f"apply={summary.apply_start_date}..{summary.apply_end_date} "
+                            f"event={summary.event_date} "
                             f"posts={summary.total_posts}"
                         )
                     time.sleep(config.request_delay_seconds)

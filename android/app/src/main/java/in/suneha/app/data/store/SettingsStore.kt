@@ -6,12 +6,35 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import `in`.suneha.app.data.model.NoticeItem
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 
 private val Context.dataStore by preferencesDataStore(name = "suneha_prefs")
 
 enum class ThemeMode { SYSTEM, DARK, LIGHT }
+
+@Serializable
+data class ReminderTarget(
+    val noticeId: String,
+    val title: String,
+    val category: String = "general",
+    val applyEndDate: String? = null,
+    val eventDate: String? = null,
+) {
+    companion object {
+        fun fromNotice(notice: NoticeItem): ReminderTarget = ReminderTarget(
+            noticeId = notice.id,
+            title = notice.notificationTitle,
+            category = notice.category,
+            applyEndDate = notice.applyEndDate,
+            eventDate = notice.eventDate,
+        )
+    }
+}
 
 data class UserPreferences(
     val themeMode: ThemeMode = ThemeMode.DARK,
@@ -21,7 +44,11 @@ data class UserPreferences(
     val bookmarkedIds: Set<String> = emptySet(),
     val enabledAlertCategories: Set<String> = DEFAULT_ALERT_CATEGORIES,
     val lastSeenNoticeIds: Set<String> = emptySet(),
+    val reminderTargets: Map<String, ReminderTarget> = emptyMap(),
+    val firedReminderKeys: Set<String> = emptySet(),
 ) {
+    val remindedIds: Set<String> get() = reminderTargets.keys
+
     companion object {
         val DEFAULT_ALERT_CATEGORIES = setOf(
             "advertisement",
@@ -38,6 +65,8 @@ data class UserPreferences(
 }
 
 class SettingsStore(private val context: Context) {
+    private val json = Json { ignoreUnknownKeys = true }
+
     private object Keys {
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val DYNAMIC_COLOR = booleanPreferencesKey("dynamic_color")
@@ -46,6 +75,15 @@ class SettingsStore(private val context: Context) {
         val BOOKMARKED_IDS = stringSetPreferencesKey("bookmarked_ids")
         val ALERT_CATEGORIES = stringSetPreferencesKey("alert_categories")
         val SEEN_NOTICE_IDS = stringSetPreferencesKey("seen_notice_ids")
+        val REMINDER_TARGETS_JSON = stringPreferencesKey("reminder_targets_json")
+        val FIRED_REMINDER_KEYS = stringSetPreferencesKey("fired_reminder_keys")
+    }
+
+    private fun decodeReminderTargets(raw: String?): Map<String, ReminderTarget> {
+        if (raw.isNullOrBlank()) return emptyMap()
+        return runCatching {
+            json.decodeFromString<Map<String, ReminderTarget>>(raw)
+        }.getOrDefault(emptyMap())
     }
 
     val preferences: Flow<UserPreferences> = context.dataStore.data.map { prefs ->
@@ -62,6 +100,8 @@ class SettingsStore(private val context: Context) {
             enabledAlertCategories = prefs[Keys.ALERT_CATEGORIES]
                 ?: UserPreferences.DEFAULT_ALERT_CATEGORIES,
             lastSeenNoticeIds = prefs[Keys.SEEN_NOTICE_IDS] ?: emptySet(),
+            reminderTargets = decodeReminderTargets(prefs[Keys.REMINDER_TARGETS_JSON]),
+            firedReminderKeys = prefs[Keys.FIRED_REMINDER_KEYS] ?: emptySet(),
         )
     }
 
@@ -107,6 +147,63 @@ class SettingsStore(private val context: Context) {
         context.dataStore.edit { prefs ->
             val current = prefs[Keys.SEEN_NOTICE_IDS] ?: emptySet()
             prefs[Keys.SEEN_NOTICE_IDS] = (current + ids).take(200).toSet()
+        }
+    }
+
+    suspend fun upsertReminderTarget(target: ReminderTarget) {
+        context.dataStore.edit { prefs ->
+            val current = decodeReminderTargets(prefs[Keys.REMINDER_TARGETS_JSON]).toMutableMap()
+            current[target.noticeId] = target
+            prefs[Keys.REMINDER_TARGETS_JSON] = json.encodeToString(current)
+        }
+    }
+
+    suspend fun removeReminderTarget(noticeId: String) {
+        context.dataStore.edit { prefs ->
+            val current = decodeReminderTargets(prefs[Keys.REMINDER_TARGETS_JSON]).toMutableMap()
+            current.remove(noticeId)
+            prefs[Keys.REMINDER_TARGETS_JSON] = json.encodeToString(current)
+            val fired = prefs[Keys.FIRED_REMINDER_KEYS] ?: emptySet()
+            prefs[Keys.FIRED_REMINDER_KEYS] = fired.filterNot { it.startsWith("$noticeId:") }.toSet()
+        }
+    }
+
+    suspend fun syncReminderTargets(notices: List<NoticeItem>): List<ReminderTarget> {
+        val byId = notices.associateBy { it.id }
+        val changed = mutableListOf<ReminderTarget>()
+        context.dataStore.edit { prefs ->
+            val current = decodeReminderTargets(prefs[Keys.REMINDER_TARGETS_JSON]).toMutableMap()
+            if (current.isEmpty()) return@edit
+            var dirty = false
+            for ((id, existing) in current.entries.toList()) {
+                val fresh = byId[id] ?: continue
+                val updated = ReminderTarget.fromNotice(fresh)
+                if (updated != existing) {
+                    current[id] = updated
+                    changed.add(updated)
+                    dirty = true
+                }
+            }
+            if (dirty) {
+                prefs[Keys.REMINDER_TARGETS_JSON] = json.encodeToString(current)
+            }
+        }
+        return changed
+    }
+
+    suspend fun recordFiredRemindersAndPrune(
+        newlyFiredKeys: Set<String>,
+        activeTargetIds: Set<String>,
+    ) {
+        context.dataStore.edit { prefs ->
+            val current = decodeReminderTargets(prefs[Keys.REMINDER_TARGETS_JSON])
+            val pruned = current.filterKeys { it in activeTargetIds }
+            prefs[Keys.REMINDER_TARGETS_JSON] = json.encodeToString(pruned)
+
+            val fired = ((prefs[Keys.FIRED_REMINDER_KEYS] ?: emptySet()) + newlyFiredKeys)
+                .filter { key -> key.substringBefore(':') in activeTargetIds }
+                .toSet()
+            prefs[Keys.FIRED_REMINDER_KEYS] = fired
         }
     }
 }

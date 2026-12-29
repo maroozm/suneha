@@ -2,6 +2,7 @@ package `in`.suneha.app
 
 import android.app.Application
 import `in`.suneha.app.data.store.SettingsStore
+import `in`.suneha.app.notifications.DeadlineReminderWorker
 import `in`.suneha.app.notifications.FcmTopicManager
 import `in`.suneha.app.notifications.NoticeSyncWorker
 import `in`.suneha.app.notifications.NotificationHelper
@@ -18,6 +19,7 @@ class SunehaApplication : Application() {
         super.onCreate()
         NotificationHelper.createChannels(this)
         NoticeSyncWorker.schedule(this)
+        DeadlineReminderWorker.schedulePeriodic(this)
 
         appScope.launch {
             val prefs = SettingsStore(this@SunehaApplication).preferences.first()

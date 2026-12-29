@@ -39,6 +39,7 @@ import androidx.compose.ui.unit.dp
 import `in`.suneha.app.data.model.NoticeItem
 import `in`.suneha.app.ui.theme.CategoryVisuals
 import `in`.suneha.app.ui.theme.deadlineCountdownText
+import `in`.suneha.app.ui.theme.eventCountdownText
 import `in`.suneha.app.ui.theme.formatDisplayDate
 
 @Composable
@@ -185,7 +186,10 @@ fun TintedNoticeCard(
     val subtitleParts = buildList {
         notice.totalPosts?.let { add("$it Posts") }
         deadlineCountdownText(notice.applyEndDate)?.let { add(it) }
-            ?: formatDisplayDate(notice.issuedDate, short = true)?.let { add(it) }
+        eventCountdownText(notice.eventDate, notice.category)?.let { add(it) }
+        if (notice.applyEndDate.isNullOrBlank() && notice.eventDate.isNullOrBlank()) {
+            formatDisplayDate(notice.issuedDate, short = true)?.let { add(it) }
+        }
         if (isEmpty()) add(visual.label)
     }
     val metricLine = subtitleParts.joinToString(" • ")

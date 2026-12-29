@@ -59,7 +59,7 @@ SYSTEM_PROMPT = """You extract structured, accurate metadata from official India
 Rules:
 1. Be strictly factual. NEVER invent dates, post counts, fees, or qualifications not stated in the document. If a field is not present, return null (or empty list).
 2. Read the PDF visually if scanned — fix obvious OCR artifacts (e.g., handwritten dates or mangled '@' in emails), while staying 100% faithful to the actual document.
-3. All dates (`issued_date`, `apply_start_date`, `apply_end_date`) MUST be in strict `YYYY-MM-DD` format or null.
+3. All dates (`issued_date`, `apply_start_date`, `apply_end_date`, `event_date`) MUST be in strict `YYYY-MM-DD` format or null. Use `event_date` only for a scheduled exam start date, Document Verification (DV) start date, or key event date (never copy `issued_date` or `apply_end_date` into it).
 4. Keep `notification_title` under 65 characters and immediately informative (e.g. "JKSSB Advt 17/2026: 187 Police Constable Posts" or "JKSSB Final Selection List: 292 JE Electrical").
 5. Keep `one_line_summary` under 180 characters, packing the highest-value facts for a student's phone notification (posts, dept/qualification, key deadline or action).
 6. For `highlights`, provide 3 to 6 concise, scannable bullet strings.
