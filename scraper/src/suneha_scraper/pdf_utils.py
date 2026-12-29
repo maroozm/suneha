@@ -5,11 +5,34 @@ import io
 import logging
 import re
 
-from pypdf import PdfReader
+from pypdf import PdfReader, PdfWriter
 
 from suneha_scraper.models import PdfInspection
 
 logger = logging.getLogger(__name__)
+
+
+def trim_pdf_pages(data: bytes, max_pages: int = 3) -> tuple[bytes, int, int]:
+    """Return an in-memory PDF trimmed to at most `max_pages` opening pages.
+
+    Returns `(trimmed_bytes, kept_pages, total_pages)` without mutating the original bytes.
+    Raises if the PDF cannot be parsed so callers can fail closed on privacy-sensitive notices.
+    """
+    if max_pages < 1:
+        raise ValueError("max_pages must be >= 1")
+
+    reader = PdfReader(io.BytesIO(data))
+    total_pages = len(reader.pages)
+    if total_pages <= max_pages:
+        return data, total_pages, total_pages
+
+    writer = PdfWriter()
+    for page in reader.pages[:max_pages]:
+        writer.add_page(page)
+
+    buf = io.BytesIO()
+    writer.write(buf)
+    return buf.getvalue(), max_pages, total_pages
 
 
 def inspect_pdf(data: bytes, last_modified: str | None = None) -> PdfInspection:

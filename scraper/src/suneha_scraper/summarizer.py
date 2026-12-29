@@ -4,15 +4,24 @@ import logging
 import os
 import re
 import tempfile
+import time
 
 from google import genai
 from google.genai import types
 
 from suneha_scraper.models import NoticeSummary, PdfInspection, ScrapedNotice
+from suneha_scraper.pdf_utils import trim_pdf_pages
 
 logger = logging.getLogger(__name__)
 
 INLINE_PDF_LIMIT_BYTES = 18 * 1024 * 1024  # 18 MB inline; larger uses Gemini Files API
+
+# Categories whose annexures typically contain candidate personal data (names, parentage,
+# roll numbers, categories, marks). Only their cover pages are sent to Gemini.
+PII_SENSITIVE_CATEGORIES: frozenset[str] = frozenset(
+    {"selection_list", "waiting_list", "dv_notice", "result"}
+)
+PII_COVER_PAGE_LIMIT = 3
 
 SYSTEM_PROMPT = """You extract structured, accurate metadata from official Indian/J&K government recruitment & exam PDFs (such as JKSSB advertisements, selection lists, exam postponements, DV notices, answer keys, and date extensions).
 
@@ -24,6 +33,11 @@ Rules:
 5. Keep `one_line_summary` under 180 characters, packing the highest-value facts for a student's phone notification (posts, dept/qualification, key deadline or action).
 6. For `highlights`, provide 3 to 6 concise, scannable bullet strings.
 """
+
+
+def should_trim_for_privacy(notice: ScrapedNotice) -> bool:
+    """Return True if the notice likely contains candidate roster tables."""
+    return notice.hint_category in PII_SENSITIVE_CATEGORIES
 
 
 def build_fallback_summary(
@@ -60,9 +74,25 @@ def build_fallback_summary(
 
 
 class GeminiSummarizer:
-    def __init__(self, api_key: str, model: str = "gemini-3.5-flash-lite") -> None:
+    def __init__(
+        self,
+        api_key: str,
+        model: str = "gemini-3.5-flash-lite",
+        call_delay_seconds: float = 4.0,
+    ) -> None:
         self._client = genai.Client(api_key=api_key)
         self.model = model
+        self.call_delay_seconds = max(0.0, call_delay_seconds)
+        self._last_call_monotonic: float | None = None
+
+    def _wait_for_rate_limit(self) -> None:
+        if self._last_call_monotonic is None or self.call_delay_seconds <= 0:
+            return
+        elapsed = time.monotonic() - self._last_call_monotonic
+        remaining = self.call_delay_seconds - elapsed
+        if remaining > 0:
+            logger.debug("Pacing Gemini API call: sleeping %.2fs", remaining)
+            time.sleep(remaining)
 
     def summarize(
         self,
@@ -70,41 +100,69 @@ class GeminiSummarizer:
         pdf: PdfInspection,
     ) -> tuple[NoticeSummary, bool]:
         """Returns (summary, ai_summarized_flag). Falls back cleanly on API error."""
-        user_prompt = (
-            f"Portal: {notice.site_key.upper()}\n"
-            f"Raw website link text: {notice.raw_title}\n"
-            f"Official URL: {notice.official_url}\n"
-            f"Hint category: {notice.hint_category}\n"
-            f"Hint date: {notice.hint_date or 'unknown'}\n\n"
-            "Analyze the attached official PDF and return the structured JSON summary."
-        )
-
         uploaded_file = None
         tmp_path: str | None = None
         try:
-            if pdf.size_bytes <= INLINE_PDF_LIMIT_BYTES:
-                pdf_part = types.Part.from_bytes(
-                    data=pdf.data,
-                    mime_type="application/pdf",
+            pdf_bytes = pdf.data
+            privacy_note = ""
+            if should_trim_for_privacy(notice):
+                # Fail closed: if trimming raises on a malformed PDF, never send full bytes.
+                pdf_bytes, kept_pages, total_pages = trim_pdf_pages(
+                    pdf.data,
+                    max_pages=PII_COVER_PAGE_LIMIT,
                 )
-                contents: list[object] = [pdf_part, user_prompt]
-            else:
-                with tempfile.NamedTemporaryFile(suffix=".pdf", delete=False) as tmp:
-                    tmp.write(pdf.data)
-                    tmp_path = tmp.name
-                uploaded_file = self._client.files.upload(file=tmp_path)
-                contents = [uploaded_file, user_prompt]
+                if kept_pages < total_pages:
+                    logger.info(
+                        "Trimmed %s PDF (%s) from %d to %d cover pages for privacy",
+                        notice.hint_category,
+                        notice.id,
+                        total_pages,
+                        kept_pages,
+                    )
+                    privacy_note = (
+                        f"\nNote: Only the first {kept_pages} cover page(s) of this "
+                        f"{total_pages}-page document are attached; candidate roster tables "
+                        "were intentionally omitted for privacy."
+                    )
 
-            response = self._client.models.generate_content(
-                model=self.model,
-                contents=contents,
-                config=types.GenerateContentConfig(
-                    system_instruction=SYSTEM_PROMPT,
-                    response_mime_type="application/json",
-                    response_schema=NoticeSummary,
-                    temperature=0.1,
-                ),
+            user_prompt = (
+                f"Portal: {notice.site_key.upper()}\n"
+                f"Raw website link text: {notice.raw_title}\n"
+                f"Official URL: {notice.official_url}\n"
+                f"Hint category: {notice.hint_category}\n"
+                f"Hint date: {notice.hint_date or 'unknown'}"
+                f"{privacy_note}\n\n"
+                "Analyze the attached official PDF and return the structured JSON summary."
             )
+
+            self._wait_for_rate_limit()
+            try:
+                if len(pdf_bytes) <= INLINE_PDF_LIMIT_BYTES:
+                    pdf_part = types.Part.from_bytes(
+                        data=pdf_bytes,
+                        mime_type="application/pdf",
+                    )
+                    contents: list[object] = [pdf_part, user_prompt]
+                else:
+                    with tempfile.NamedTemporaryFile(suffix=".pdf", delete=False) as tmp:
+                        tmp.write(pdf_bytes)
+                        tmp_path = tmp.name
+                    uploaded_file = self._client.files.upload(file=tmp_path)
+                    contents = [uploaded_file, user_prompt]
+
+                response = self._client.models.generate_content(
+                    model=self.model,
+                    contents=contents,
+                    config=types.GenerateContentConfig(
+                        system_instruction=SYSTEM_PROMPT,
+                        response_mime_type="application/json",
+                        response_schema=NoticeSummary,
+                        temperature=0.1,
+                    ),
+                )
+            finally:
+                self._last_call_monotonic = time.monotonic()
+
             if not response.text:
                 raise ValueError("Gemini returned an empty response")
 

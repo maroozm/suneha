@@ -44,7 +44,11 @@ def run_dry_run(
 ) -> int:
     adapters = get_adapters(source_ids)
     summarizer = (
-        GeminiSummarizer(config.gemini_api_key, config.gemini_model)
+        GeminiSummarizer(
+            config.gemini_api_key,
+            config.gemini_model,
+            call_delay_seconds=config.gemini_call_delay_seconds,
+        )
         if (do_summarize and config.gemini_api_key)
         else None
     )
@@ -100,7 +104,11 @@ def run_sync(
     adapters = get_adapters(source_ids)
     api = SunehaApiClient(config.api_url, config.ingest_key, timeout=config.http_timeout_seconds)
     summarizer = (
-        GeminiSummarizer(config.gemini_api_key, config.gemini_model)
+        GeminiSummarizer(
+            config.gemini_api_key,
+            config.gemini_model,
+            call_delay_seconds=config.gemini_call_delay_seconds,
+        )
         if config.gemini_api_key
         else None
     )
