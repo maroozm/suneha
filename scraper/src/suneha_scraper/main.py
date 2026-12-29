@@ -82,7 +82,10 @@ def run_dry_run(
                     )
                     if summarizer:
                         summary, used_ai = summarizer.summarize(item, pdf)
-                        print(f"      ai={used_ai} title={summary.notification_title}")
+                        print(
+                            f"      ai={used_ai} model={summarizer.last_used_model} "
+                            f"title={summary.notification_title}"
+                        )
                         print(f"      summary={summary.one_line_summary}")
                         print(
                             f"      dates: issued={summary.issued_date} "
@@ -228,7 +231,9 @@ def run_sync(
                             pdf=pdf,
                             r2_key=r2_key,
                             ai_summarized=ai_used,
-                            ai_model=config.gemini_model,
+                            ai_model=summarizer.last_used_model
+                            if (summarizer and ai_used)
+                            else None,
                             mark_notified=seed,
                         )
 

@@ -14,6 +14,7 @@ from suneha_scraper.summarizer import (
     PII_COVER_PAGE_LIMIT,
     PII_SENSITIVE_CATEGORIES,
     GeminiSummarizer,
+    rank_gemini_flash_models,
 )
 
 
@@ -38,11 +39,21 @@ def _make_notice(category: NoticeCategory) -> ScrapedNotice:
     )
 
 
+def _fake_model_entry(name: str, actions: list[str] | None = None) -> SimpleNamespace:
+    return SimpleNamespace(
+        name=name,
+        supported_actions=["generateContent"] if actions is None else actions,
+    )
+
+
 def _mock_summarizer(
     monkeypatch: pytest.MonkeyPatch,
     category: NoticeCategory,
+    model: str = "auto",
     call_delay_seconds: float = 0.0,
-) -> tuple[GeminiSummarizer, MagicMock]:
+    listed_models: list[SimpleNamespace] | None = None,
+    generate_side_effect: object | None = None,
+) -> tuple[GeminiSummarizer, MagicMock, MagicMock]:
     fake_summary = NoticeSummary(
         category=category,
         advt_number="06 of 2020",
@@ -53,19 +64,30 @@ def _mock_summarizer(
         highlights=["Point 1", "Point 2"],
     )
     fake_response = SimpleNamespace(text=fake_summary.model_dump_json())
-    generate_mock = MagicMock(return_value=fake_response)
+    if generate_side_effect is not None:
+        generate_mock = MagicMock(side_effect=generate_side_effect)
+    else:
+        generate_mock = MagicMock(return_value=fake_response)
+
+    models_list = (
+        listed_models
+        if listed_models is not None
+        else [_fake_model_entry("models/gemini-3.5-flash-lite")]
+    )
+    list_mock = MagicMock(return_value=models_list)
     fake_client = SimpleNamespace(
-        models=SimpleNamespace(generate_content=generate_mock),
+        models=SimpleNamespace(generate_content=generate_mock, list=list_mock),
         files=SimpleNamespace(upload=MagicMock(), delete=MagicMock()),
     )
     monkeypatch.setattr("suneha_scraper.summarizer.genai.Client", lambda api_key: fake_client)
     return (
         GeminiSummarizer(
             api_key="test-key",
-            model="gemini-3.5-flash-lite",
+            model=model,
             call_delay_seconds=call_delay_seconds,
         ),
         generate_mock,
+        list_mock,
     )
 
 
@@ -92,10 +114,11 @@ def test_pii_sensitive_notices_are_trimmed_to_3_pages_before_gemini(
     pdf_info = inspect_pdf(full_pdf_bytes)
     original_sha = pdf_info.sha256
 
-    summarizer, generate_mock = _mock_summarizer(monkeypatch, category)
+    summarizer, generate_mock, _ = _mock_summarizer(monkeypatch, category)
     summary, used_ai = summarizer.summarize(_make_notice(category), pdf_info)
 
     assert used_ai is True
+    assert summarizer.last_used_model == "gemini-3.5-flash-lite"
     assert summary.category == category
     assert generate_mock.call_count == 1
 
@@ -117,7 +140,7 @@ def test_regular_advertisement_is_sent_untrimmed_to_gemini(
     full_pdf_bytes = _make_pdf_bytes(6)
     pdf_info = inspect_pdf(full_pdf_bytes)
 
-    summarizer, generate_mock = _mock_summarizer(monkeypatch, "advertisement")
+    summarizer, generate_mock, _ = _mock_summarizer(monkeypatch, "advertisement")
     summary, used_ai = summarizer.summarize(_make_notice("advertisement"), pdf_info)
 
     assert used_ai is True
@@ -139,7 +162,7 @@ def test_corrupt_selection_list_fails_closed_without_calling_gemini(
         is_scanned=True,
         extracted_text="",
     )
-    summarizer, generate_mock = _mock_summarizer(monkeypatch, "selection_list")
+    summarizer, generate_mock, _ = _mock_summarizer(monkeypatch, "selection_list")
     summary, used_ai = summarizer.summarize(_make_notice("selection_list"), corrupt_pdf)
 
     assert used_ai is False
@@ -149,7 +172,10 @@ def test_corrupt_selection_list_fails_closed_without_calling_gemini(
 
 def test_gemini_call_delay_config_and_pacing(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("GEMINI_CALL_DELAY_SECONDS", raising=False)
-    assert ScraperConfig.from_env().gemini_call_delay_seconds == 4.0
+    monkeypatch.delenv("GEMINI_MODEL", raising=False)
+    cfg = ScraperConfig.from_env()
+    assert cfg.gemini_call_delay_seconds == 4.0
+    assert cfg.gemini_model == "auto"
 
     monkeypatch.setenv("GEMINI_CALL_DELAY_SECONDS", "2.5")
     assert ScraperConfig.from_env().gemini_call_delay_seconds == 2.5
@@ -161,7 +187,7 @@ def test_gemini_call_delay_config_and_pacing(monkeypatch: pytest.MonkeyPatch) ->
     monkeypatch.setattr("suneha_scraper.summarizer.time.monotonic", lambda: next(clock))
 
     pdf_info = inspect_pdf(_make_pdf_bytes(2))
-    summarizer, _ = _mock_summarizer(monkeypatch, "advertisement", call_delay_seconds=4.0)
+    summarizer, _, _ = _mock_summarizer(monkeypatch, "advertisement", call_delay_seconds=4.0)
 
     # First call: no sleep
     summarizer.summarize(_make_notice("advertisement"), pdf_info)
@@ -170,3 +196,104 @@ def test_gemini_call_delay_config_and_pacing(monkeypatch: pytest.MonkeyPatch) ->
     # Second call 1.0s later: sleeps remaining 3.0s
     summarizer.summarize(_make_notice("advertisement"), pdf_info)
     assert sleep_calls == [pytest.approx(3.0)]
+
+
+def test_rank_gemini_flash_models_prefers_newest_stable_flash_lite() -> None:
+    raw = [
+        _fake_model_entry("models/gemini-3.5-pro"),
+        _fake_model_entry("models/gemini-3.5-flash-tts"),
+        _fake_model_entry("models/gemini-3.5-flash-image"),
+        _fake_model_entry("models/gemini-embedding-001"),
+        _fake_model_entry("models/gemini-2.5-flash", actions=["embedContent"]),
+        _fake_model_entry("models/gemini-flash-latest"),
+        _fake_model_entry("models/gemini-flash-lite-latest"),
+        _fake_model_entry("models/gemini-3.0-flash"),
+        _fake_model_entry("models/gemini-3.5-flash-preview-09-2026"),
+        _fake_model_entry("models/gemini-3.5-flash"),
+        _fake_model_entry("models/gemini-3.5-flash-lite"),
+        _fake_model_entry("models/gemini-4.0-flash-lite"),
+    ]
+    ranked = rank_gemini_flash_models(raw)
+    assert ranked == [
+        "gemini-4.0-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash",
+        "gemini-3.5-flash-preview-09-2026",
+        "gemini-3.0-flash",
+        "gemini-flash-lite-latest",
+        "gemini-flash-latest",
+    ]
+
+
+def test_auto_failover_skips_retired_404_model_and_pins_winner(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_summary = NoticeSummary(
+        category="advertisement",
+        issued_date="2026-12-28",
+        notification_title="JKSSB Advt 17/2026",
+        one_line_summary="Summary text.",
+        detailed_summary="Details.",
+        highlights=["Point 1"],
+    )
+    ok_resp = SimpleNamespace(text=fake_summary.model_dump_json())
+
+    calls: list[str] = []
+
+    def fake_generate(model: str, **kwargs: object) -> SimpleNamespace:
+        calls.append(model)
+        if model == "gemini-4.0-flash-lite":
+            raise RuntimeError("404 NOT_FOUND: model no longer available to new users")
+        return ok_resp
+
+    listed = [
+        _fake_model_entry("models/gemini-4.0-flash-lite"),
+        _fake_model_entry("models/gemini-3.5-flash-lite"),
+        _fake_model_entry("models/gemini-flash-lite-latest"),
+    ]
+    summarizer, _, list_mock = _mock_summarizer(
+        monkeypatch,
+        "advertisement",
+        model="auto",
+        listed_models=listed,
+        generate_side_effect=fake_generate,
+    )
+    pdf_info = inspect_pdf(_make_pdf_bytes(2))
+
+    # First PDF: tries 4.0 (404 -> retired), fails over to 3.5-flash-lite and succeeds
+    _, used_ai1 = summarizer.summarize(_make_notice("advertisement"), pdf_info)
+    assert used_ai1 is True
+    assert summarizer.last_used_model == "gemini-3.5-flash-lite"
+    assert calls == ["gemini-4.0-flash-lite", "gemini-3.5-flash-lite"]
+    assert list_mock.call_count == 1  # Discovery cached!
+
+    # Second PDF: jumps straight to the winning model without re-hitting the 404 model
+    _, used_ai2 = summarizer.summarize(_make_notice("advertisement"), pdf_info)
+    assert used_ai2 is True
+    assert calls == ["gemini-4.0-flash-lite", "gemini-3.5-flash-lite", "gemini-3.5-flash-lite"]
+    assert list_mock.call_count == 1
+
+
+def test_auth_error_does_not_failover_across_models(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[str] = []
+
+    def fake_generate(model: str, **kwargs: object) -> SimpleNamespace:
+        calls.append(model)
+        raise RuntimeError("403 PERMISSION_DENIED: API_KEY_INVALID")
+
+    listed = [
+        _fake_model_entry("models/gemini-3.5-flash-lite"),
+        _fake_model_entry("models/gemini-3.5-flash"),
+    ]
+    summarizer, _, _ = _mock_summarizer(
+        monkeypatch,
+        "advertisement",
+        model="auto",
+        listed_models=listed,
+        generate_side_effect=fake_generate,
+    )
+    _, used_ai = summarizer.summarize(
+        _make_notice("advertisement"), inspect_pdf(_make_pdf_bytes(2))
+    )
+    assert used_ai is False
+    assert calls == ["gemini-3.5-flash-lite"]
