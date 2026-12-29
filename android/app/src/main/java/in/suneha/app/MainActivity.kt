@@ -249,6 +249,7 @@ private fun SunehaAppShell(
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.background,
+        contentWindowInsets = androidx.compose.foundation.layout.WindowInsets(0, 0, 0, 0),
         bottomBar = {
             NavigationBar(
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -256,20 +257,20 @@ private fun SunehaAppShell(
                 NavigationBarItem(
                     selected = currentTab == TopTab.HOME,
                     onClick = { currentTab = TopTab.HOME },
-                    icon = { Icon(Icons.Rounded.Home, contentDescription = "Home", modifier = Modifier.size(21.dp)) },
-                    label = { Text(TopTab.HOME.label, style = MaterialTheme.typography.labelSmall) },
+                    icon = { Icon(Icons.Rounded.Home, contentDescription = "Home", modifier = Modifier.size(22.dp)) },
+                    label = { Text(TopTab.HOME.label, style = MaterialTheme.typography.labelMedium) },
                 )
                 NavigationBarItem(
                     selected = currentTab == TopTab.DATES,
                     onClick = { currentTab = TopTab.DATES },
-                    icon = { Icon(Icons.Rounded.CalendarMonth, contentDescription = "Dates", modifier = Modifier.size(21.dp)) },
-                    label = { Text(TopTab.DATES.label, style = MaterialTheme.typography.labelSmall) },
+                    icon = { Icon(Icons.Rounded.CalendarMonth, contentDescription = "Dates", modifier = Modifier.size(22.dp)) },
+                    label = { Text(TopTab.DATES.label, style = MaterialTheme.typography.labelMedium) },
                 )
                 NavigationBarItem(
                     selected = currentTab == TopTab.SETTINGS,
                     onClick = { currentTab = TopTab.SETTINGS },
-                    icon = { Icon(Icons.Rounded.Settings, contentDescription = "Settings", modifier = Modifier.size(21.dp)) },
-                    label = { Text(TopTab.SETTINGS.label, style = MaterialTheme.typography.labelSmall) },
+                    icon = { Icon(Icons.Rounded.Settings, contentDescription = "Settings", modifier = Modifier.size(22.dp)) },
+                    label = { Text(TopTab.SETTINGS.label, style = MaterialTheme.typography.labelMedium) },
                 )
             }
         },
