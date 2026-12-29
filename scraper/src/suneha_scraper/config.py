@@ -26,7 +26,7 @@ class ScraperConfig:
             api_url=os.getenv("SUNEHA_API_URL", "").rstrip("/"),
             ingest_key=os.getenv("SUNEHA_INGEST_KEY", "").strip(),
             gemini_api_key=os.getenv("GEMINI_API_KEY", "").strip() or None,
-            gemini_model=os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip(),
+            gemini_model=os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip(),
             fcm_service_account_json=os.getenv("FCM_SERVICE_ACCOUNT_JSON", "").strip() or None,
             max_new_per_run=int(os.getenv("MAX_NEW_PER_RUN", "10")),
             max_pdf_bytes=max_pdf_mb * 1024 * 1024,

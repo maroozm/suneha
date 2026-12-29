@@ -60,7 +60,7 @@ def build_fallback_summary(
 
 
 class GeminiSummarizer:
-    def __init__(self, api_key: str, model: str = "gemini-2.5-flash") -> None:
+    def __init__(self, api_key: str, model: str = "gemini-3.5-flash-lite") -> None:
         self._client = genai.Client(api_key=api_key)
         self.model = model
 

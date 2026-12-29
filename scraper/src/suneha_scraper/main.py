@@ -164,8 +164,14 @@ def run_sync(
 
                         existing = state.known_by_id.get(item.id)
                         is_update = False
+                        needs_resummarize = bool(
+                            existing is not None
+                            and not existing.ai_summarized
+                            and summarizer
+                            and force
+                        )
 
-                        if existing is not None:
+                        if existing is not None and not needs_resummarize:
                             # Only check the top 10 existing items for silent PDF overwrites
                             if idx >= 10:
                                 continue
@@ -184,13 +190,19 @@ def run_sync(
                         dl = download_pdf(http, item.official_url, max_bytes=config.max_pdf_bytes)
                         pdf = inspect_pdf(dl.data, last_modified=dl.last_modified)
 
-                        if existing is not None and existing.pdf_sha256 == pdf.sha256:
+                        if (
+                            existing is not None
+                            and existing.pdf_sha256 == pdf.sha256
+                            and not needs_resummarize
+                        ):
                             logger.info(
                                 "%s: SHA-256 unchanged for %s; skipping.",
                                 adapter.source_id,
                                 item.id,
                             )
                             continue
+                        if needs_resummarize:
+                            is_update = True
 
                         if summarizer:
                             summary, ai_used = summarizer.summarize(item, pdf)
@@ -200,7 +212,8 @@ def run_sync(
                         r2_key = _r2_key_for(
                             item.site_key, item.id, summary.issued_date or item.hint_date
                         )
-                        api.upload_pdf(r2_key, pdf.data, pdf.sha256, item.official_url)
+                        if existing is None or existing.pdf_sha256 != pdf.sha256:
+                            api.upload_pdf(r2_key, pdf.data, pdf.sha256, item.official_url)
                         api.upsert_notice(
                             notice=item,
                             summary=summary,
