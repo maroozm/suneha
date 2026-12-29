@@ -16,72 +16,72 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import `in`.suneha.app.data.store.ThemeMode
 
-// Compact Material 3 typography scale aligned with BakaSU's crisp, readable density
+// Balanced Material 3 typography scale matching BakaSU's readable proportions
 private val SunehaTypography = Typography(
     headlineMedium = TextStyle(
         fontWeight = FontWeight.Bold,
-        fontSize = 21.sp,
-        lineHeight = 26.sp,
+        fontSize = 26.sp,
+        lineHeight = 32.sp,
         letterSpacing = 0.sp,
     ),
     headlineSmall = TextStyle(
         fontWeight = FontWeight.Bold,
-        fontSize = 18.sp,
-        lineHeight = 23.sp,
+        fontSize = 24.sp,
+        lineHeight = 30.sp,
         letterSpacing = 0.sp,
     ),
     titleLarge = TextStyle(
         fontWeight = FontWeight.SemiBold,
-        fontSize = 18.sp,
-        lineHeight = 23.sp,
+        fontSize = 20.sp,
+        lineHeight = 26.sp,
         letterSpacing = 0.sp,
     ),
     titleMedium = TextStyle(
         fontWeight = FontWeight.Medium,
-        fontSize = 14.5.sp,
-        lineHeight = 19.sp,
+        fontSize = 15.5.sp,
+        lineHeight = 21.sp,
         letterSpacing = 0.1.sp,
     ),
     titleSmall = TextStyle(
         fontWeight = FontWeight.Medium,
-        fontSize = 13.5.sp,
-        lineHeight = 17.5.sp,
+        fontSize = 14.sp,
+        lineHeight = 19.5.sp,
         letterSpacing = 0.1.sp,
     ),
     bodyLarge = TextStyle(
         fontWeight = FontWeight.Normal,
-        fontSize = 14.sp,
-        lineHeight = 19.sp,
+        fontSize = 15.sp,
+        lineHeight = 22.sp,
         letterSpacing = 0.15.sp,
     ),
     bodyMedium = TextStyle(
         fontWeight = FontWeight.Normal,
-        fontSize = 13.sp,
-        lineHeight = 18.sp,
+        fontSize = 14.sp,
+        lineHeight = 20.sp,
         letterSpacing = 0.2.sp,
     ),
     bodySmall = TextStyle(
         fontWeight = FontWeight.Normal,
-        fontSize = 11.5.sp,
-        lineHeight = 15.sp,
+        fontSize = 12.5.sp,
+        lineHeight = 17.5.sp,
         letterSpacing = 0.25.sp,
     ),
     labelLarge = TextStyle(
         fontWeight = FontWeight.Medium,
-        fontSize = 12.5.sp,
-        lineHeight = 16.sp,
+        fontSize = 13.5.sp,
+        lineHeight = 18.sp,
         letterSpacing = 0.1.sp,
     ),
     labelMedium = TextStyle(
         fontWeight = FontWeight.Medium,
-        fontSize = 11.5.sp,
-        lineHeight = 14.5.sp,
+        fontSize = 12.sp,
+        lineHeight = 16.sp,
         letterSpacing = 0.3.sp,
     ),
     labelSmall = TextStyle(
         fontWeight = FontWeight.Medium,
-        fontSize = 10.5.sp,
-        lineHeight = 13.5.sp,
+        fontSize = 11.sp,
+        lineHeight = 15.sp,
         letterSpacing = 0.35.sp,
     ),
 )
