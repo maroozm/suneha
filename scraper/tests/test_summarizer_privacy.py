@@ -79,7 +79,9 @@ def _mock_summarizer(
         models=SimpleNamespace(generate_content=generate_mock, list=list_mock),
         files=SimpleNamespace(upload=MagicMock(), delete=MagicMock()),
     )
-    monkeypatch.setattr("suneha_scraper.summarizer.genai.Client", lambda api_key: fake_client)
+    monkeypatch.setattr(
+        "suneha_scraper.summarizer.genai.Client", lambda api_key, **kwargs: fake_client
+    )
     return (
         GeminiSummarizer(
             api_key="test-key",
@@ -209,7 +211,7 @@ def test_rank_gemini_flash_models_prefers_newest_stable_flash_lite() -> None:
         _fake_model_entry("models/gemini-flash-lite-latest"),
         _fake_model_entry("models/gemini-3.0-flash"),
         _fake_model_entry("models/gemini-3.5-flash-preview-09-2026"),
-        _fake_model_entry("models/gemini-3.5-flash"),
+        _fake_model_entry("models/gemini-3.6-flash"),
         _fake_model_entry("models/gemini-3.5-flash-lite"),
         _fake_model_entry("models/gemini-4.0-flash-lite"),
     ]
@@ -217,9 +219,9 @@ def test_rank_gemini_flash_models_prefers_newest_stable_flash_lite() -> None:
     assert ranked == [
         "gemini-4.0-flash-lite",
         "gemini-3.5-flash-lite",
-        "gemini-3.5-flash",
-        "gemini-3.5-flash-preview-09-2026",
+        "gemini-3.6-flash",
         "gemini-3.0-flash",
+        "gemini-3.5-flash-preview-09-2026",
         "gemini-flash-lite-latest",
         "gemini-flash-latest",
     ]

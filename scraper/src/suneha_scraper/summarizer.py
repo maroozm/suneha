@@ -78,7 +78,7 @@ def rank_gemini_flash_models(raw_models: Iterable[Any]) -> list[str]:
     2. Versioned preview/experimental Flash-Lite / Flash models, newest version first.
     3. Evergreen aliases (`gemini-flash-lite-latest`, `gemini-flash-latest`).
     """
-    scored: list[tuple[tuple[int, int, int, int, int, int], str]] = []
+    scored: list[tuple[tuple[int, int, int, int, int, int, int], str]] = []
     seen: set[str] = set()
 
     for m in raw_models:
@@ -110,21 +110,22 @@ def rank_gemini_flash_models(raw_models: Iterable[Any]) -> list[str]:
             major = int(ver_match.group(1))
             minor = int(ver_match.group(2) or 0)
             patch = int(ver_match.group(3) or 0)
-            # Prefer newer version, stable over preview, non-dated alias over dated snapshot,
-            # and flash-lite over standard flash (higher free-tier RPM/RPD quota).
+            # Prefer newest major version, stable over preview, flash-lite over standard flash
+            # (faster & higher free-tier quota on multi-page PDFs), then newer minor/patch.
             score = (
                 1,
                 major,
+                1 - is_preview,
+                is_lite,
                 minor,
                 patch,
-                1 - is_preview,
-                (is_lite * 2) + (1 - is_dated_snapshot),
+                1 - is_dated_snapshot,
             )
         elif lower in ("gemini-flash-lite-latest", "gemini-flash-latest"):
             # Evergreen aliases sit as reliable fallbacks after concrete versioned models.
-            score = (0, 0, 0, 0, 1, is_lite)
+            score = (0, 0, 1, is_lite, 0, 0, 1)
         else:
-            score = (0, 0, 0, 0, 0, is_lite)
+            score = (0, 0, 0, is_lite, 0, 0, 0)
 
         scored.append((score, model_id))
 
@@ -152,7 +153,11 @@ def _is_model_failover_error(exc: Exception) -> bool:
             "resource_exhausted",
             "quota",
             "503",
+            "504",
             "overloaded",
+            "timeout",
+            "timed out",
+            "deadline_exceeded",
         )
     )
 
@@ -201,8 +206,12 @@ class GeminiSummarizer:
         api_key: str,
         model: str = "auto",
         call_delay_seconds: float = 4.0,
+        request_timeout_ms: int = 60_000,
     ) -> None:
-        self._client = genai.Client(api_key=api_key)
+        self._client = genai.Client(
+            api_key=api_key,
+            http_options=types.HttpOptions(timeout=request_timeout_ms),
+        )
         self.requested_model = model.strip() if model and model.strip() else "auto"
         self.call_delay_seconds = max(0.0, call_delay_seconds)
         self._last_call_monotonic: float | None = None
