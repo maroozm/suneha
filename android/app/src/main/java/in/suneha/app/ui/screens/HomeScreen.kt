@@ -25,7 +25,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -53,7 +55,13 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -94,8 +102,10 @@ fun HomeScreen(
     onToggleSearch: () -> Unit,
     onSearchQueryChange: (String) -> Unit,
     onRefresh: () -> Unit,
+    onLoadMore: () -> Unit = {},
     onOpenNotice: (NoticeItem) -> Unit,
     contentPadding: PaddingValues,
+    listState: LazyListState = rememberLazyListState(),
 ) {
     val openNotices = remember(uiState.notices) {
         uiState.notices.filter {
@@ -110,16 +120,69 @@ fun HomeScreen(
         }
     }
 
+    val trimmedQuery = uiState.searchQuery.trim()
+    val isSearchMode = uiState.selectedFilter != "saved" && trimmedQuery.isNotEmpty()
+
+    val savedDisplayList = remember(uiState.savedNotices, uiState.notices, prefs.bookmarkedIds) {
+        val freshById = uiState.notices.associateBy { it.id }
+        val byId = LinkedHashMap<String, NoticeItem>()
+        uiState.savedNotices.forEach { item ->
+            if (item.id in prefs.bookmarkedIds) {
+                byId[item.id] = freshById[item.id] ?: item
+            }
+        }
+        uiState.notices.forEach { item ->
+            if (item.id in prefs.bookmarkedIds && item.id !in byId) {
+                byId[item.id] = item
+            }
+        }
+        byId.values.toList()
+    }
+
     val filtered = remember(
         uiState.notices,
+        savedDisplayList,
+        uiState.searchResults,
+        uiState.activeServerQuery,
         uiState.selectedFilter,
-        uiState.searchQuery,
-        prefs.bookmarkedIds,
+        trimmedQuery,
     ) {
-        val q = uiState.searchQuery.trim().lowercase()
-        uiState.notices.filter { item ->
-            val matchesFilter = when (uiState.selectedFilter) {
-                "all" -> true
+        val q = trimmedQuery.lowercase()
+        fun matchesQuery(item: NoticeItem): Boolean {
+            if (q.isEmpty()) return true
+            return item.notificationTitle.lowercase().contains(q) ||
+                item.oneLineSummary.lowercase().contains(q) ||
+                item.rawTitle.lowercase().contains(q) ||
+                (item.advtNumber?.lowercase()?.contains(q) == true) ||
+                item.departments.any { it.lowercase().contains(q) } ||
+                item.qualifications.any { it.lowercase().contains(q) } ||
+                item.cadres.any { it.lowercase().contains(q) }
+        }
+
+        val sourceList = when {
+            uiState.selectedFilter == "saved" -> savedDisplayList.filter(::matchesQuery)
+            q.isNotEmpty() -> {
+                val localMatches = (uiState.notices + savedDisplayList)
+                    .distinctBy { it.id }
+                    .filter(::matchesQuery)
+                val serverMatches = if (uiState.activeServerQuery.equals(trimmedQuery, ignoreCase = true)) {
+                    uiState.searchResults
+                } else {
+                    emptyList()
+                }
+                (serverMatches + localMatches)
+                    .distinctBy { it.id }
+                    .sortedWith(
+                        compareByDescending<NoticeItem> { it.issuedDate ?: it.discoveredAt.take(10) }
+                            .thenByDescending { it.discoveredAt },
+                    )
+            }
+            else -> uiState.notices
+        }
+
+        sourceList.filter { item ->
+            when (uiState.selectedFilter) {
+                "all", "saved" -> true
                 "advertisement" -> item.category == "advertisement" || item.category == "date_extension"
                 "selection" -> item.category in setOf("selection_list", "waiting_list", "result")
                 "exam" -> item.category in setOf("exam_update", "admit_card", "answer_key", "dv_notice")
@@ -127,18 +190,46 @@ fun HomeScreen(
                     val d = daysUntilDate(item.applyEndDate)
                     d != null && d >= 0
                 }
-                "saved" -> item.id in prefs.bookmarkedIds
                 else -> true
             }
-            if (!matchesFilter) return@filter false
-            if (q.isEmpty()) return@filter true
+        }
+    }
 
-            item.notificationTitle.lowercase().contains(q) ||
-                item.oneLineSummary.lowercase().contains(q) ||
-                item.rawTitle.lowercase().contains(q) ||
-                (item.advtNumber?.lowercase()?.contains(q) == true) ||
-                item.departments.any { it.lowercase().contains(q) } ||
-                item.qualifications.any { it.lowercase().contains(q) }
+    // Only reset scroll position for new tag-chip filter taps, not rotations or Back returns.
+    var lastHandledTagEvent by rememberSaveable { mutableIntStateOf(0) }
+    LaunchedEffect(uiState.tagFilterEventId) {
+        if (uiState.tagFilterEventId > lastHandledTagEvent) {
+            lastHandledTagEvent = uiState.tagFilterEventId
+            if (uiState.notices.isNotEmpty() || !uiState.isLoading) {
+                listState.scrollToItem(0)
+            }
+        }
+    }
+
+    val canPaginate = if (isSearchMode) {
+        uiState.searchHasMore && !uiState.isSearching && !uiState.isLoadingMoreSearch && uiState.searchError == null
+    } else {
+        uiState.selectedFilter != "saved" && uiState.hasMore && !uiState.isLoading && !uiState.isRefreshing && !uiState.isLoadingMore
+    }
+    val isPaginatingNow = if (isSearchMode) uiState.isLoadingMoreSearch else uiState.isLoadingMore
+    val loadMoreError = if (isSearchMode) null else uiState.loadMoreError
+
+    val lastVisibleIndex by remember(listState) {
+        derivedStateOf { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }
+    }
+    val totalListItems by remember(listState) {
+        derivedStateOf { listState.layoutInfo.totalItemsCount }
+    }
+    val hasScrolled by remember(listState) {
+        derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0 }
+    }
+    val autoLoadAllowed = uiState.selectedFilter == "all" || isSearchMode || hasScrolled
+
+    LaunchedEffect(lastVisibleIndex, totalListItems, canPaginate, loadMoreError, autoLoadAllowed, filtered.size) {
+        if (canPaginate && loadMoreError == null && autoLoadAllowed &&
+            filtered.isNotEmpty() && totalListItems > 0 && lastVisibleIndex >= totalListItems - 5
+        ) {
+            onLoadMore()
         }
     }
 
@@ -232,6 +323,20 @@ fun HomeScreen(
             )
         },
     ) { innerPadding ->
+        // Hold off attaching listState to a tiny loading list so saved scroll position isn't clamped.
+        if (uiState.isLoading && uiState.notices.isEmpty() && uiState.selectedFilter != "saved") {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .padding(bottom = contentPadding.calculateBottomPadding()),
+                contentAlignment = Alignment.Center,
+            ) {
+                CircularProgressIndicator()
+            }
+            return@Scaffold
+        }
+
         PullToRefreshBox(
             isRefreshing = uiState.isRefreshing,
             onRefresh = onRefresh,
@@ -240,6 +345,7 @@ fun HomeScreen(
                 .padding(innerPadding),
         ) {
             LazyColumn(
+                state = listState,
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(
                     top = 6.dp,
@@ -250,46 +356,95 @@ fun HomeScreen(
                 if (uiState.isSearchOpen) {
                     item(key = "search_box") {
                         AnimatedVisibility(visible = uiState.isSearchOpen) {
-                            OutlinedTextField(
-                                value = uiState.searchQuery,
-                                onValueChange = onSearchQueryChange,
-                                textStyle = MaterialTheme.typography.bodyMedium,
-                                placeholder = {
-                                    Text(
-                                        "Search posts, advt no., qualification...",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                    )
-                                },
-                                singleLine = true,
-                                shape = RoundedCornerShape(20.dp),
-                                leadingIcon = {
-                                    Icon(
-                                        Icons.Rounded.Search,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(20.dp),
-                                    )
-                                },
-                                trailingIcon = {
-                                    if (uiState.searchQuery.isNotEmpty()) {
-                                        IconButton(onClick = { onSearchQueryChange("") }) {
-                                            Icon(
-                                                Icons.Rounded.Close,
-                                                contentDescription = "Clear",
-                                                modifier = Modifier.size(18.dp),
-                                            )
-                                        }
-                                    }
-                                },
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                                    focusedBorderColor = MaterialTheme.colorScheme.primary,
-                                    unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
-                                ),
+                            Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(horizontal = 16.dp),
-                            )
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                OutlinedTextField(
+                                    value = uiState.searchQuery,
+                                    onValueChange = onSearchQueryChange,
+                                    textStyle = MaterialTheme.typography.bodyMedium,
+                                    placeholder = {
+                                        Text(
+                                            "Search posts, advt no., qualification...",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                        )
+                                    },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(20.dp),
+                                    leadingIcon = {
+                                        Icon(
+                                            Icons.Rounded.Search,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(20.dp),
+                                        )
+                                    },
+                                    trailingIcon = {
+                                        if (uiState.searchQuery.isNotEmpty()) {
+                                            IconButton(onClick = { onSearchQueryChange("") }) {
+                                                Icon(
+                                                    Icons.Rounded.Close,
+                                                    contentDescription = "Clear",
+                                                    modifier = Modifier.size(18.dp),
+                                                )
+                                            }
+                                        }
+                                    },
+                                    colors = OutlinedTextFieldDefaults.colors(
+                                        focusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                                        focusedBorderColor = MaterialTheme.colorScheme.primary,
+                                        unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+                                    ),
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+
+                                if (trimmedQuery.isNotEmpty()) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        modifier = Modifier.padding(horizontal = 4.dp),
+                                    ) {
+                                        when {
+                                            uiState.selectedFilter == "saved" -> Text(
+                                                text = "Filtering saved notices offline",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                            uiState.isSearching -> {
+                                                CircularProgressIndicator(
+                                                    modifier = Modifier.size(12.dp),
+                                                    strokeWidth = 1.8.dp,
+                                                )
+                                                Text(
+                                                    text = "Searching JKSSB archive...",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                )
+                                            }
+                                            uiState.searchError != null -> Text(
+                                                text = "Offline — showing ${filtered.size} local match(es)",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                            uiState.activeServerQuery.equals(trimmedQuery, ignoreCase = true) -> {
+                                                val label = if (uiState.selectedFilter == "all" && uiState.searchTotal > filtered.size) {
+                                                    "Showing ${filtered.size} of ${uiState.searchTotal} archive matches"
+                                                } else {
+                                                    "${filtered.size} match(es)"
+                                                }
+                                                Text(
+                                                    text = label,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -378,17 +533,35 @@ fun HomeScreen(
                             contentAlignment = Alignment.Center,
                         ) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text(
-                                    text = "No matching notices",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                )
-                                Spacer(Modifier.height(4.dp))
-                                Text(
-                                    text = "Try switching filters or pulling down to refresh.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
+                                if (isSearchMode && uiState.isSearching) {
+                                    CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
+                                    Spacer(Modifier.height(8.dp))
+                                    Text(
+                                        text = "Searching JKSSB archive...",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                } else {
+                                    Text(
+                                        text = if (uiState.selectedFilter == "saved" && savedDisplayList.isEmpty()) {
+                                            "No saved notices yet"
+                                        } else {
+                                            "No matching notices"
+                                        },
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(
+                                        text = if (uiState.selectedFilter == "saved" && savedDisplayList.isEmpty()) {
+                                            "Bookmark any notice to keep it available offline."
+                                        } else {
+                                            "Try switching filters or pulling down to refresh."
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
                             }
                         }
                     }
@@ -403,6 +576,79 @@ fun HomeScreen(
                             onQuickAction = { onOpenNotice(notice) },
                             modifier = Modifier.padding(horizontal = 16.dp),
                         )
+                    }
+                }
+
+                if (isPaginatingNow) {
+                    item(key = "load_more_spinner") {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 12.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = "Loading older notices...",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                } else if (!isSearchMode && loadMoreError != null && uiState.hasMore && uiState.selectedFilter != "saved") {
+                    item(key = "load_more_retry") {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 8.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surfaceContainer,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .clickable(onClick = onLoadMore),
+                            ) {
+                                Text(
+                                    text = "Couldn't load more • Tap to retry",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                                )
+                            }
+                        }
+                    }
+                } else if (!isSearchMode && uiState.selectedFilter != "saved" && uiState.selectedFilter != "all" &&
+                    uiState.hasMore && !hasScrolled
+                ) {
+                    item(key = "load_more_button") {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 8.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surfaceContainer,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .clickable(onClick = onLoadMore),
+                            ) {
+                                Text(
+                                    text = "Load older notices",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                                )
+                            }
+                        }
                     }
                 }
             }

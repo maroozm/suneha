@@ -4,6 +4,7 @@ import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -50,6 +51,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -69,6 +71,7 @@ fun DetailScreen(
     onBack: () -> Unit,
     onToggleBookmark: () -> Unit,
     onOpenCachedPdf: () -> Unit,
+    onTagClick: (String) -> Unit = {},
 ) {
     val context = LocalContext.current
     val visual = CategoryVisuals.forCategory(notice.category)
@@ -343,13 +346,13 @@ fun DetailScreen(
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             if (notice.qualifications.isNotEmpty()) {
-                                TagGroup("Qualifications", notice.qualifications, accent)
+                                TagGroup("Qualifications", notice.qualifications, accent, onTagClick)
                             }
                             if (notice.departments.isNotEmpty()) {
-                                TagGroup("Departments", notice.departments, MaterialTheme.colorScheme.secondary)
+                                TagGroup("Departments", notice.departments, MaterialTheme.colorScheme.secondary, onTagClick)
                             }
                             if (notice.cadres.isNotEmpty()) {
-                                TagGroup("Cadres", notice.cadres, MaterialTheme.colorScheme.tertiary)
+                                TagGroup("Cadres", notice.cadres, MaterialTheme.colorScheme.tertiary, onTagClick)
                             }
                         }
                     }
@@ -442,6 +445,7 @@ private fun TagGroup(
     title: String,
     tags: List<String>,
     tint: androidx.compose.ui.graphics.Color,
+    onTagClick: (String) -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
         Text(
@@ -458,6 +462,9 @@ private fun TagGroup(
                 Surface(
                     shape = CircleShape,
                     color = tint.copy(alpha = 0.14f),
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .clickable { onTagClick(tag) },
                 ) {
                     Text(
                         text = tag,
