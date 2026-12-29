@@ -52,6 +52,7 @@ class DeadlineReminderWorker(
                 val daysUntil = ChronoUnit.DAYS.between(today, targetDate)
                 if (daysUntil < 0) continue
 
+                val key7d = reminderKey(id, kind, isoDate, "7d")
                 val key3d = reminderKey(id, kind, isoDate, "3d")
                 val key1d = reminderKey(id, kind, isoDate, "1d")
 
@@ -68,6 +69,7 @@ class DeadlineReminderWorker(
                         ) {
                             newlyFired.add(key1d)
                             newlyFired.add(key3d)
+                            newlyFired.add(key7d)
                         }
                     }
 
@@ -82,6 +84,21 @@ class DeadlineReminderWorker(
                             )
                         ) {
                             newlyFired.add(key3d)
+                            newlyFired.add(key7d)
+                        }
+                    }
+
+                    daysUntil in 6..7 && key7d !in fired -> {
+                        val (title, body) = buildCopy(target, kind, isoDate, daysUntil)
+                        if (NotificationHelper.showDeadlineReminder(
+                                context = applicationContext,
+                                reminderKey = key7d,
+                                noticeId = id,
+                                title = title,
+                                body = body,
+                            )
+                        ) {
+                            newlyFired.add(key7d)
                         }
                     }
                 }
@@ -158,9 +175,17 @@ class DeadlineReminderWorker(
             )
         }
 
-        fun scheduleForNotice(context: Context, target: ReminderTarget) {
+        private val MILESTONES = listOf("7d" to 7L, "3d" to 3L, "1d" to 1L)
+
+        fun scheduleForNotice(
+            context: Context,
+            target: ReminderTarget,
+            replace: Boolean = true,
+        ) {
             val workManager = WorkManager.getInstance(context)
-            workManager.cancelAllWorkByTag(noticeTag(target.noticeId))
+            if (replace) {
+                workManager.cancelAllWorkByTag(noticeTag(target.noticeId))
+            }
             schedulePeriodic(context)
 
             val now = LocalDateTime.now()
@@ -168,12 +193,13 @@ class DeadlineReminderWorker(
                 DATE_KIND_APPLY_END to target.applyEndDate,
                 DATE_KIND_EVENT to target.eventDate,
             )
+            val policy = if (replace) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP
 
             for ((kind, iso) in trackedDates) {
                 if (iso.isNullOrBlank()) continue
                 val targetDate = parseIsoDate(iso) ?: continue
                 val cleanIso = iso.take(10)
-                for ((milestone, daysBefore) in listOf("3d" to 3L, "1d" to 1L)) {
+                for ((milestone, daysBefore) in MILESTONES) {
                     val triggerAt = targetDate.minusDays(daysBefore).atTime(REMINDER_TIME)
                     if (!triggerAt.isAfter(now)) continue
                     val delay = Duration.between(now, triggerAt)
@@ -184,7 +210,7 @@ class DeadlineReminderWorker(
                         .build()
                     workManager.enqueueUniqueWork(
                         uniqueName,
-                        ExistingWorkPolicy.REPLACE,
+                        policy,
                         request,
                     )
                 }
