@@ -82,6 +82,13 @@ class NoticeSummary(BaseModel):
         default=None,
         description="Last/closing date for online application (or extended date) in YYYY-MM-DD format.",
     )
+    event_date: str | None = Field(
+        default=None,
+        description=(
+            "Scheduled exam start date, Document Verification (DV) start date, "
+            "or key event start date in YYYY-MM-DD format, or null if not applicable."
+        ),
+    )
     total_posts: int | None = Field(
         default=None,
         description="Total number of posts advertised or covered if explicitly stated.",

@@ -207,6 +207,7 @@ private fun SunehaAppShell(
             notice = openNotice,
             isDark = isDark,
             isBookmarked = openNotice.id in prefs.bookmarkedIds,
+            isReminded = openNotice.id in prefs.remindedIds,
             isPdfCached = openNotice.id in uiState.cachedPdfIds,
             isPdfDownloading = uiState.activePdfLoadingId == openNotice.id,
             onBack = {
@@ -214,6 +215,7 @@ private fun SunehaAppShell(
                 vm.clearDetailError()
             },
             onToggleBookmark = { vm.toggleBookmark(openNotice.id) },
+            onToggleReminder = { vm.toggleDeadlineReminder(openNotice) },
             onOpenCachedPdf = {
                 vm.downloadAndOpenPdf(
                     notice = openNotice,

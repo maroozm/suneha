@@ -52,6 +52,7 @@ function toNoticeDto(row: NoticeRow, origin: string): NoticeDto {
     issued_date: row.issued_date,
     apply_start_date: row.apply_start_date,
     apply_end_date: row.apply_end_date,
+    event_date: row.event_date,
     total_posts: row.total_posts,
     fee_summary: row.fee_summary,
     departments: safeJsonArray(row.departments_json),
@@ -362,7 +363,7 @@ export default {
         await env.DB.prepare(
           `INSERT INTO notices (
               id, site_key, source_id, official_url, raw_title, category,
-              advt_number, issued_date, apply_start_date, apply_end_date,
+              advt_number, issued_date, apply_start_date, apply_end_date, event_date,
               total_posts, fee_summary, departments_json, qualifications_json,
               cadres_json, notification_title, one_line_summary, detailed_summary,
               highlights_json, ai_summarized, ai_model, pdf_r2_key, pdf_sha256,
@@ -370,7 +371,7 @@ export default {
               notified_at, discovered_at, updated_at
            ) VALUES (
               ?, ?, ?, ?, ?, ?,
-              ?, ?, ?, ?,
+              ?, ?, ?, ?, ?,
               ?, ?, ?, ?,
               ?, ?, ?, ?,
               ?, ?, ?, ?, ?,
@@ -387,6 +388,7 @@ export default {
               issued_date = COALESCE(excluded.issued_date, notices.issued_date),
               apply_start_date = COALESCE(excluded.apply_start_date, notices.apply_start_date),
               apply_end_date = COALESCE(excluded.apply_end_date, notices.apply_end_date),
+              event_date = COALESCE(excluded.event_date, notices.event_date),
               total_posts = COALESCE(excluded.total_posts, notices.total_posts),
               fee_summary = COALESCE(excluded.fee_summary, notices.fee_summary),
               departments_json = excluded.departments_json,
@@ -418,6 +420,7 @@ export default {
             payload.issued_date ?? null,
             payload.apply_start_date ?? null,
             payload.apply_end_date ?? null,
+            payload.event_date ?? null,
             payload.total_posts ?? null,
             payload.fee_summary ?? null,
             JSON.stringify(payload.departments ?? []),

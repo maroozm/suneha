@@ -8,10 +8,13 @@ import `in`.suneha.app.data.CacheStats
 import `in`.suneha.app.data.NoticeRepository
 import `in`.suneha.app.data.model.NoticeItem
 import `in`.suneha.app.data.model.OfficialSource
+import `in`.suneha.app.data.store.ReminderTarget
 import `in`.suneha.app.data.store.SettingsStore
 import `in`.suneha.app.data.store.ThemeMode
 import `in`.suneha.app.data.store.UserPreferences
+import `in`.suneha.app.notifications.DeadlineReminderWorker
 import `in`.suneha.app.notifications.FcmTopicManager
+import `in`.suneha.app.ui.theme.isFutureOrToday
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -101,10 +104,15 @@ class SunehaViewModel(
 
     private fun loadInitial() {
         viewModelScope.launch {
+            val initialPrefs = settingsStore.preferences.first()
+            initialPrefs.reminderTargets.values.forEach { target ->
+                DeadlineReminderWorker.scheduleForNotice(getApplication(), target, replace = false)
+            }
+
             val cached = repository.loadCachedNotices()
             val savedFromDisk = repository.loadSavedNotices()
             val cachedSources = repository.loadCachedSources()
-            val bookmarkedIds = settingsStore.preferences.first().bookmarkedIds
+            val bookmarkedIds = initialPrefs.bookmarkedIds
 
             val mergedSaved = mergeAndBackfillSaved(
                 existingSaved = savedFromDisk,
@@ -163,6 +171,11 @@ class SunehaViewModel(
                 val sources = runCatching { repository.refreshSources() }
                     .getOrDefault(_uiState.value.sources)
                 settingsStore.markSeenNoticeIds(items.map { it.id }.toSet())
+
+                val changedReminders = settingsStore.syncReminderTargets(items)
+                changedReminders.forEach { target ->
+                    DeadlineReminderWorker.scheduleForNotice(getApplication(), target)
+                }
 
                 val bookmarkedIds = settingsStore.preferences.first().bookmarkedIds
                 val updatedSaved = syncSavedSnapshots(items, bookmarkedIds)
@@ -453,15 +466,15 @@ class SunehaViewModel(
         val candidate = findNotice(noticeId)
         viewModelScope.launch {
             savedMutex.withLock {
-                val currentIds = settingsStore.preferences.first().bookmarkedIds
-                val isCurrentlyBookmarked = noticeId in currentIds
+                val currentPrefs = settingsStore.preferences.first()
+                val isCurrentlyBookmarked = noticeId in currentPrefs.bookmarkedIds
                 settingsStore.toggleBookmark(noticeId)
 
+                val notice = candidate ?: findNotice(noticeId)
                 val currentSaved = _uiState.value.savedNotices
                 val updated = if (isCurrentlyBookmarked) {
                     currentSaved.filterNot { it.id == noticeId }
                 } else {
-                    val notice = candidate ?: findNotice(noticeId)
                     if (notice != null) {
                         sortNoticesChronologically((listOf(notice) + currentSaved).distinctBy { it.id })
                     } else {
@@ -470,6 +483,30 @@ class SunehaViewModel(
                 }
                 repository.saveSavedNotices(updated)
                 _uiState.update { it.copy(savedNotices = updated) }
+
+                if (!isCurrentlyBookmarked &&
+                    notice != null &&
+                    noticeId !in currentPrefs.remindedIds &&
+                    (isFutureOrToday(notice.applyEndDate) || isFutureOrToday(notice.eventDate))
+                ) {
+                    val target = ReminderTarget.fromNotice(notice)
+                    settingsStore.upsertReminderTarget(target)
+                    DeadlineReminderWorker.scheduleForNotice(getApplication(), target)
+                }
+            }
+        }
+    }
+
+    fun toggleDeadlineReminder(notice: NoticeItem) {
+        val currentlyReminded = notice.id in preferences.value.remindedIds
+        viewModelScope.launch {
+            if (currentlyReminded) {
+                settingsStore.removeReminderTarget(notice.id)
+                DeadlineReminderWorker.cancelForNotice(getApplication(), notice.id)
+            } else {
+                val target = ReminderTarget.fromNotice(notice)
+                settingsStore.upsertReminderTarget(target)
+                DeadlineReminderWorker.scheduleForNotice(getApplication(), target)
             }
         }
     }

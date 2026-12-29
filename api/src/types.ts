@@ -49,6 +49,7 @@ export interface NoticeRow {
   issued_date: string | null;
   apply_start_date: string | null;
   apply_end_date: string | null;
+  event_date: string | null;
   total_posts: number | null;
   fee_summary: string | null;
   departments_json: string;
@@ -83,6 +84,7 @@ export interface NoticeDto {
   issued_date: string | null;
   apply_start_date: string | null;
   apply_end_date: string | null;
+  event_date: string | null;
   total_posts: number | null;
   fee_summary: string | null;
   departments: string[];
@@ -112,6 +114,7 @@ export interface UpsertNoticePayload {
   issued_date?: string | null;
   apply_start_date?: string | null;
   apply_end_date?: string | null;
+  event_date?: string | null;
   total_posts?: number | null;
   fee_summary?: string | null;
   departments?: string[];

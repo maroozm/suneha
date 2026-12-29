@@ -139,6 +139,11 @@ fun daysUntilDate(isoDate: String?): Long? {
     }.getOrNull()
 }
 
+fun isFutureOrToday(isoDate: String?): Boolean {
+    val days = daysUntilDate(isoDate) ?: return false
+    return days >= 0L
+}
+
 fun deadlineCountdownText(isoDate: String?): String? {
     val days = daysUntilDate(isoDate) ?: return null
     return when {
@@ -147,5 +152,21 @@ fun deadlineCountdownText(isoDate: String?): String? {
         days == 1L -> "Closes tomorrow"
         days <= 30L -> "$days days left"
         else -> "Closes ${formatDisplayDate(isoDate, short = true)}"
+    }
+}
+
+fun eventCountdownText(isoDate: String?, category: String = ""): String? {
+    val days = daysUntilDate(isoDate) ?: return null
+    val prefix = when (category) {
+        "dv_notice" -> "DV"
+        "exam_update", "admit_card" -> "Exam"
+        else -> "Event"
+    }
+    return when {
+        days < 0 -> "$prefix passed"
+        days == 0L -> "$prefix today"
+        days == 1L -> "$prefix tomorrow"
+        days <= 30L -> "$prefix in $days days"
+        else -> "$prefix ${formatDisplayDate(isoDate, short = true)}"
     }
 }

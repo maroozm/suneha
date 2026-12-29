@@ -106,6 +106,7 @@ class SunehaApiClient:
             "issued_date": summary.issued_date,
             "apply_start_date": summary.apply_start_date,
             "apply_end_date": summary.apply_end_date,
+            "event_date": summary.event_date,
             "total_posts": summary.total_posts,
             "fee_summary": summary.fee_summary,
             "departments": summary.departments,

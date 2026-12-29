@@ -51,9 +51,35 @@ fun DeadlinesScreen(
     }
 
     val examNotices = remember(uiState.notices) {
-        uiState.notices.filter {
-            it.category in setOf("exam_update", "admit_card", "dv_notice", "date_extension")
-        }
+        val examCategories = setOf("exam_update", "admit_card", "dv_notice", "date_extension")
+        uiState.notices
+            .filter {
+                it.category in examCategories ||
+                    (daysUntilDate(it.eventDate)?.let { d -> d >= 0L } == true)
+            }
+            .withIndex()
+            .sortedWith(
+                compareBy<IndexedValue<NoticeItem>>(
+                    { indexed ->
+                        val days = daysUntilDate(indexed.value.eventDate)
+                        when {
+                            days != null && days >= 0L -> 0
+                            days == null -> 1
+                            else -> 2
+                        }
+                    },
+                    { indexed ->
+                        val days = daysUntilDate(indexed.value.eventDate)
+                        if (days != null && days >= 0L) indexed.value.eventDate.orEmpty() else ""
+                    },
+                    { indexed ->
+                        val days = daysUntilDate(indexed.value.eventDate)
+                        if (days != null && days < 0L) -(days) else 0L
+                    },
+                    { indexed -> indexed.index },
+                ),
+            )
+            .map { it.value }
     }
 
     val topBarState = rememberTopAppBarState()
@@ -96,7 +122,7 @@ fun DeadlinesScreen(
         ) {
             item(key = "subtitle") {
                 Text(
-                    text = "Sorted by soonest closing date so you never miss a window.",
+                    text = "Sorted chronologically by closing date and upcoming exam or DV date.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

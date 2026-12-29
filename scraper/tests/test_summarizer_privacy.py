@@ -299,3 +299,66 @@ def test_auth_error_does_not_failover_across_models(monkeypatch: pytest.MonkeyPa
     )
     assert used_ai is False
     assert calls == ["gemini-3.5-flash-lite"]
+
+
+def test_event_date_roundtrips_through_summarizer_and_api_payload(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from suneha_scraper.api_client import SunehaApiClient
+    from suneha_scraper.summarizer import build_fallback_summary
+
+    notice = _make_notice("exam_update")
+    assert build_fallback_summary(notice).event_date is None
+
+    ai_summary = NoticeSummary(
+        category="exam_update",
+        issued_date="2026-12-28",
+        event_date="2027-01-18",
+        notification_title="JKSSB Exam Schedule: Junior Engineer",
+        one_line_summary="Written exam scheduled on 18 Jan 2027.",
+        detailed_summary="Exam starts on 18 Jan 2027.",
+        highlights=["Exam date: 18 Jan 2027"],
+    )
+    fake_resp = SimpleNamespace(text=ai_summary.model_dump_json())
+    fake_client = SimpleNamespace(
+        models=SimpleNamespace(
+            generate_content=MagicMock(return_value=fake_resp),
+            list=MagicMock(return_value=[_fake_model_entry("models/gemini-3.5-flash-lite")]),
+        ),
+        files=SimpleNamespace(upload=MagicMock(), delete=MagicMock()),
+    )
+    monkeypatch.setattr(
+        "suneha_scraper.summarizer.genai.Client", lambda api_key, **kwargs: fake_client
+    )
+
+    summarizer = GeminiSummarizer(api_key="test-key", call_delay_seconds=0.0)
+    pdf_info = inspect_pdf(_make_pdf_bytes(2))
+    parsed, used_ai = summarizer.summarize(notice, pdf_info)
+    assert used_ai is True
+    assert parsed.event_date == "2027-01-18"
+
+    api_client = SunehaApiClient("https://example.workers.dev", "secret")
+    captured: dict[str, object] = {}
+
+    def fake_post(path: str, json: dict[str, object]) -> SimpleNamespace:
+        captured["path"] = path
+        captured["json"] = json
+        return SimpleNamespace(raise_for_status=lambda: None)
+
+    monkeypatch.setattr(api_client._client, "post", fake_post)
+    try:
+        api_client.upsert_notice(
+            notice=notice,
+            summary=parsed,
+            pdf=pdf_info,
+            r2_key="jkssb/2026/abcd1234ef567890.pdf",
+            ai_summarized=True,
+            ai_model="gemini-3.5-flash-lite",
+        )
+    finally:
+        api_client.close()
+
+    assert captured["path"] == "/internal/notices"
+    payload = captured["json"]
+    assert isinstance(payload, dict)
+    assert payload["event_date"] == "2027-01-18"

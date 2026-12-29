@@ -36,6 +36,7 @@ data class NoticeItem(
     @SerialName("issued_date") val issuedDate: String? = null,
     @SerialName("apply_start_date") val applyStartDate: String? = null,
     @SerialName("apply_end_date") val applyEndDate: String? = null,
+    @SerialName("event_date") val eventDate: String? = null,
     @SerialName("total_posts") val totalPosts: Int? = null,
     @SerialName("fee_summary") val feeSummary: String? = null,
     val departments: List<String> = emptyList(),
