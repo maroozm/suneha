@@ -193,7 +193,7 @@ fun TintedNoticeCard(
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = 88.dp)
+            .heightIn(min = 72.dp)
             .clip(RoundedCornerShape(24.dp))
             .clickable(onClick = onClick),
         shape = RoundedCornerShape(24.dp),
@@ -262,14 +262,6 @@ fun TintedNoticeCard(
                         )
                     }
                 }
-                Spacer(Modifier.height(3.dp))
-                Text(
-                    text = notice.oneLineSummary,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
             }
 
             Spacer(Modifier.width(12.dp))
