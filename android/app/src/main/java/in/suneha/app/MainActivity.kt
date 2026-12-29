@@ -14,10 +14,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Home
@@ -35,7 +37,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -62,7 +65,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        pendingNoticeId.value = extractNoticeId(intent)
+        if (savedInstanceState == null) {
+            pendingNoticeId.value = extractNoticeId(intent)
+        }
 
         setContent {
             val vm: SunehaViewModel = viewModel()
@@ -122,10 +127,9 @@ private enum class TopTab(val label: String) {
     SETTINGS("Settings"),
 }
 
-private data class ActivePdf(
-    val title: String,
-    val file: File,
-    val isScanned: Boolean = false,
+private val TopTabSaver = Saver<TopTab, String>(
+    save = { it.name },
+    restore = { name -> runCatching { TopTab.valueOf(name) }.getOrDefault(TopTab.HOME) },
 )
 
 @Composable
@@ -139,36 +143,65 @@ private fun SunehaAppShell(
     val uiState by vm.uiState.collectAsStateWithLifecycle()
     val prefs by vm.preferences.collectAsStateWithLifecycle()
 
-    var currentTab by remember { mutableStateOf(TopTab.HOME) }
-    var activeNoticeId by remember { mutableStateOf<String?>(null) }
-    var activePdf by remember { mutableStateOf<ActivePdf?>(null) }
+    var currentTab by rememberSaveable(stateSaver = TopTabSaver) { mutableStateOf(TopTab.HOME) }
+    var activeNoticeId by rememberSaveable { mutableStateOf<String?>(null) }
+    var activePdfTitle by rememberSaveable { mutableStateOf<String?>(null) }
+    var activePdfPath by rememberSaveable { mutableStateOf<String?>(null) }
+    var activePdfIsScanned by rememberSaveable { mutableStateOf(false) }
+    // Hoist above early returns so scroll state survives DetailScreen, tab switches, rotation, and process death.
+    val homeListState = rememberLazyListState()
 
     LaunchedEffect(pendingNoticeId) {
         if (pendingNoticeId != null) {
-            activePdf = null
+            activePdfPath = null
+            activePdfTitle = null
+            activePdfIsScanned = false
             activeNoticeId = pendingNoticeId
             vm.ensureNoticeLoaded(pendingNoticeId)
             onConsumePendingNoticeId()
         }
     }
 
-    val openPdf = activePdf
-    if (openPdf != null) {
-        BackHandler { activePdf = null }
+    val openPdfPath = activePdfPath
+    val openPdfFile = openPdfPath?.let(::File)?.takeIf { it.exists() && it.length() > 0L }
+    if (openPdfFile != null) {
+        BackHandler {
+            activePdfPath = null
+            activePdfTitle = null
+            activePdfIsScanned = false
+        }
         PdfViewerScreen(
-            title = openPdf.title,
-            pdfFile = openPdf.file,
-            onBack = { activePdf = null },
-            pdfIsScanned = openPdf.isScanned,
+            title = activePdfTitle ?: "PDF Document",
+            pdfFile = openPdfFile,
+            onBack = {
+                activePdfPath = null
+                activePdfTitle = null
+                activePdfIsScanned = false
+            },
+            pdfIsScanned = activePdfIsScanned,
         )
         return
+    } else if (openPdfPath != null) {
+        LaunchedEffect(openPdfPath) {
+            activePdfPath = null
+            activePdfTitle = null
+            activePdfIsScanned = false
+        }
     }
 
-    val openNotice = activeNoticeId?.let { vm.findNotice(it) }
+    val openNoticeId = activeNoticeId
+    val openNotice = openNoticeId?.let { vm.findNotice(it) }
+
+    LaunchedEffect(openNoticeId, openNotice == null, uiState.isLoading) {
+        if (openNoticeId != null && openNotice == null && !uiState.isLoading) {
+            vm.ensureNoticeLoaded(openNoticeId)
+        }
+    }
+
     if (openNotice != null) {
         BackHandler {
             activeNoticeId = null
-            vm.clearDeepLinkError()
+            vm.clearDetailError()
         }
         DetailScreen(
             notice = openNotice,
@@ -178,31 +211,33 @@ private fun SunehaAppShell(
             isPdfDownloading = uiState.activePdfLoadingId == openNotice.id,
             onBack = {
                 activeNoticeId = null
-                vm.clearDeepLinkError()
+                vm.clearDetailError()
             },
             onToggleBookmark = { vm.toggleBookmark(openNotice.id) },
             onOpenCachedPdf = {
                 vm.downloadAndOpenPdf(
                     notice = openNotice,
                     onReady = { file ->
-                        activePdf = ActivePdf(
-                            title = openNotice.notificationTitle,
-                            file = file,
-                            isScanned = openNotice.pdfIsScanned,
-                        )
+                        activePdfTitle = openNotice.notificationTitle
+                        activePdfPath = file.absolutePath
+                        activePdfIsScanned = openNotice.pdfIsScanned
                     },
                     onError = { msg -> Toast.makeText(context, msg, Toast.LENGTH_LONG).show() },
                 )
+            },
+            onTagClick = { tag ->
+                vm.applyTagFilter(tag)
+                activeNoticeId = null
+                currentTab = TopTab.HOME
             },
         )
         return
     }
 
-    val loadingNoticeId = activeNoticeId
-    if (loadingNoticeId != null) {
+    if (openNoticeId != null) {
         BackHandler {
             activeNoticeId = null
-            vm.clearDeepLinkError()
+            vm.clearDetailError()
         }
         Scaffold(
             modifier = Modifier.fillMaxSize(),
@@ -215,7 +250,7 @@ private fun SunehaAppShell(
                     .padding(24.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                val error = uiState.deepLinkError
+                val error = uiState.detailError
                 if (error != null) {
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -234,11 +269,11 @@ private fun SunehaAppShell(
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             OutlinedButton(onClick = {
                                 activeNoticeId = null
-                                vm.clearDeepLinkError()
+                                vm.clearDetailError()
                             }) {
                                 Text("Back")
                             }
-                            Button(onClick = { vm.ensureNoticeLoaded(loadingNoticeId) }) {
+                            Button(onClick = { vm.ensureNoticeLoaded(openNoticeId) }) {
                                 Text("Retry")
                             }
                         }
@@ -262,7 +297,7 @@ private fun SunehaAppShell(
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.background,
-        contentWindowInsets = androidx.compose.foundation.layout.WindowInsets(0, 0, 0, 0),
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         bottomBar = {
             NavigationBar(
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -297,8 +332,10 @@ private fun SunehaAppShell(
                 onToggleSearch = vm::toggleSearch,
                 onSearchQueryChange = vm::updateSearchQuery,
                 onRefresh = { vm.refresh(showRefreshIndicator = true) },
+                onLoadMore = vm::loadMoreNotices,
                 onOpenNotice = { activeNoticeId = it.id },
                 contentPadding = contentPadding,
+                listState = homeListState,
             )
             TopTab.DATES -> DeadlinesScreen(
                 uiState = uiState,

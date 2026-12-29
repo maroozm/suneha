@@ -2,6 +2,7 @@ package `in`.suneha.app.data
 
 import android.content.Context
 import `in`.suneha.app.data.model.NoticeItem
+import `in`.suneha.app.data.model.NoticesResponse
 import `in`.suneha.app.data.model.OfficialSource
 import `in`.suneha.app.data.network.SunehaApi
 import kotlinx.coroutines.Dispatchers
@@ -25,22 +26,98 @@ class NoticeRepository(
     }
 
     private val feedCacheFile: File get() = File(context.filesDir, "notices_cache.json")
+    private val savedNoticesFile: File get() = File(context.filesDir, "saved_notices.json")
     private val sourcesCacheFile: File get() = File(context.filesDir, "sources_cache.json")
     private val pdfDir: File get() = File(context.filesDir, "pdfs").apply { mkdirs() }
+
+    private fun writeTextAtomically(target: File, content: String) {
+        target.parentFile?.mkdirs()
+        val tempFile = File(target.parentFile, "${target.name}.tmp")
+        tempFile.writeText(content)
+        if (!tempFile.renameTo(target)) {
+            tempFile.copyTo(target, overwrite = true)
+            tempFile.delete()
+        }
+    }
 
     suspend fun loadCachedNotices(): List<NoticeItem> = withContext(Dispatchers.IO) {
         if (!feedCacheFile.exists()) return@withContext emptyList()
         runCatching {
-            json.decodeFromString<List<NoticeItem>>(feedCacheFile.readText())
+            json.decodeFromString<List<NoticeItem>>(feedCacheFile.readText()).distinctBy { it.id }
         }.getOrDefault(emptyList())
     }
 
-    suspend fun refreshNotices(): List<NoticeItem> = withContext(Dispatchers.IO) {
-        val resp = api.fetchNotices(limit = 50, offset = 0)
-        runCatching {
-            feedCacheFile.writeText(json.encodeToString(resp.items))
+    suspend fun loadSavedNotices(): List<NoticeItem> = withContext(Dispatchers.IO) {
+        synchronized(savedFileLock) {
+            if (!savedNoticesFile.exists()) return@withContext emptyList()
+            runCatching {
+                json.decodeFromString<List<NoticeItem>>(savedNoticesFile.readText()).distinctBy { it.id }
+            }.getOrDefault(emptyList())
         }
-        resp.items
+    }
+
+    suspend fun saveSavedNotices(items: List<NoticeItem>) = withContext(Dispatchers.IO) {
+        synchronized(savedFileLock) {
+            runCatching {
+                writeTextAtomically(savedNoticesFile, json.encodeToString(items.distinctBy { it.id }))
+            }
+        }
+    }
+
+    suspend fun fetchNoticesPage(
+        limit: Int = PAGE_SIZE,
+        offset: Int = 0,
+        category: String? = null,
+        query: String? = null,
+    ): NoticesResponse = withContext(Dispatchers.IO) {
+        val resp = api.fetchNotices(
+            limit = limit.coerceIn(1, PAGE_SIZE),
+            offset = offset.coerceAtLeast(0),
+            category = category,
+            query = query,
+        )
+        resp.copy(items = resp.items.distinctBy { it.id })
+    }
+
+    suspend fun refreshNoticesPage(limit: Int = PAGE_SIZE): NoticesResponse = withContext(Dispatchers.IO) {
+        val resp = fetchNoticesPage(limit = limit, offset = 0)
+        runCatching {
+            writeTextAtomically(feedCacheFile, json.encodeToString(resp.items))
+        }
+        // Keep snapshots in saved_notices.json fresh when background sync updates notices.
+        syncExistingSavedSnapshots(resp.items)
+        resp
+    }
+
+    suspend fun refreshNotices(): List<NoticeItem> = refreshNoticesPage(limit = PAGE_SIZE).items
+
+    suspend fun fetchNoticeDetail(id: String): NoticeItem = withContext(Dispatchers.IO) {
+        api.fetchNoticeDetail(id).item
+    }
+
+    private fun syncExistingSavedSnapshots(freshItems: List<NoticeItem>) {
+        if (freshItems.isEmpty()) return
+        synchronized(savedFileLock) {
+            if (!savedNoticesFile.exists()) return
+            runCatching {
+                val current = json.decodeFromString<List<NoticeItem>>(savedNoticesFile.readText())
+                if (current.isEmpty()) return
+                val freshById = freshItems.associateBy { it.id }
+                var changed = false
+                val updated = current.map { existing ->
+                    val fresh = freshById[existing.id]
+                    if (fresh != null && fresh != existing) {
+                        changed = true
+                        fresh
+                    } else {
+                        existing
+                    }
+                }
+                if (changed) {
+                    writeTextAtomically(savedNoticesFile, json.encodeToString(updated))
+                }
+            }
+        }
     }
 
     suspend fun fetchNoticeById(noticeId: String): NoticeItem = withContext(Dispatchers.IO) {
@@ -57,7 +134,7 @@ class NoticeRepository(
     suspend fun refreshSources(): List<OfficialSource> = withContext(Dispatchers.IO) {
         val resp = api.fetchSources()
         runCatching {
-            sourcesCacheFile.writeText(json.encodeToString(resp.sources))
+            writeTextAtomically(sourcesCacheFile, json.encodeToString(resp.sources))
         }
         resp.sources
     }
@@ -66,6 +143,9 @@ class NoticeRepository(
         val file = File(pdfDir, "$noticeId.pdf")
         return if (file.exists() && file.length() > 100) file else null
     }
+
+    fun getCachedPdfIds(items: List<NoticeItem>): Set<String> =
+        items.filter { getCachedPdfFile(it.id) != null }.map { it.id }.toSet()
 
     suspend fun getOrDownloadPdf(notice: NoticeItem): File {
         getCachedPdfFile(notice.id)?.let { return it }
@@ -84,5 +164,10 @@ class NoticeRepository(
 
     suspend fun clearPdfCache() = withContext(Dispatchers.IO) {
         pdfDir.listFiles()?.forEach { it.delete() }
+    }
+
+    companion object {
+        const val PAGE_SIZE = 50
+        private val savedFileLock = Any()
     }
 }

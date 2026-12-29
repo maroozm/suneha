@@ -48,7 +48,10 @@ class SunehaApi(
     }
 
     suspend fun fetchNoticeDetail(id: String): NoticeDetailResponse = withContext(Dispatchers.IO) {
-        val req = Request.Builder().url("$baseUrl/v1/notices/$id").get().build()
+        val url = "$baseUrl/v1/notices".toHttpUrl().newBuilder()
+            .addPathSegment(id)
+            .build()
+        val req = Request.Builder().url(url).get().build()
         client.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) throw IOException("API error ${resp.code}")
             val body = resp.body?.string() ?: throw IOException("Empty API response")
