@@ -1,0 +1,79 @@
+name: Scrape & Sync
+
+on:
+  schedule:
+    # Poll portals every 15 minutes
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Test fetching & parsing jkssb.nic.in without writing to Cloudflare"
+        type: boolean
+        default: false
+      seed:
+        description: "Seed latest notices into D1/R2 without sending push notifications"
+        type: boolean
+        default: false
+      force:
+        description: "Ignore Last-Modified / ETag headers and force re-parse"
+        type: boolean
+        default: false
+      limit:
+        description: "Max new notices to process per source"
+        type: string
+        default: "10"
+
+concurrency:
+  group: suneha-scrape
+  cancel-in-progress: false
+
+jobs:
+  scrape:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: scraper
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Set up Python
+        run: uv python install 3.12
+
+      - name: Install scraper dependencies
+        run: uv sync
+
+      - name: Run dry-run fetch test
+        if: ${{ inputs.dry_run == true }}
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          uv run suneha-scraper dry-run --limit "${{ inputs.limit || '5' }}" --download
+
+      - name: Run production sync
+        if: ${{ inputs.dry_run != true }}
+        env:
+          SUNEHA_API_URL: ${{ secrets.SUNEHA_API_URL }}
+          SUNEHA_INGEST_KEY: ${{ secrets.SUNEHA_INGEST_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          FCM_SERVICE_ACCOUNT_JSON: ${{ secrets.FCM_SERVICE_ACCOUNT_JSON }}
+        run: |
+          if [ -z "$SUNEHA_API_URL" ] || [ -z "$SUNEHA_INGEST_KEY" ]; then
+            echo "SUNEHA_API_URL / SUNEHA_INGEST_KEY secrets are not set yet. Run with dry_run=true to test scraping first."
+            exit 0
+          fi
+          ARGS=("sync" "--limit" "${{ inputs.limit || '10' }}")
+          if [ "${{ inputs.seed }}" = "true" ]; then
+            ARGS+=("--seed")
+          fi
+          if [ "${{ inputs.force }}" = "true" ]; then
+            ARGS+=("--force")
+          fi
+          uv run suneha-scraper "${ARGS[@]}"

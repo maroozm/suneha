@@ -1,0 +1,41 @@
+[project]
+name = "suneha-scraper"
+version = "0.1.0"
+description = "Modular government notice scraper, PDF cacher, Gemini summarizer, and FCM notifier for Suneha"
+requires-python = ">=3.11"
+dependencies = [
+    "beautifulsoup4>=4.12.3",
+    "google-auth>=2.35.0",
+    "google-genai>=1.5.0",
+    "httpx>=0.28.0",
+    "pydantic>=2.10.0",
+    "pypdf>=5.1.0",
+    "python-dotenv>=1.0.1",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.3.0",
+    "ruff>=0.8.0",
+]
+
+[project.scripts]
+suneha-scraper = "suneha_scraper.main:cli"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/suneha_scraper"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+ignore = ["E501"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

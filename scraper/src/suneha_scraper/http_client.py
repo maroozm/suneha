@@ -1,0 +1,157 @@
+from __future__ import annotations
+
+import hashlib
+import logging
+import time
+from dataclasses import dataclass
+from urllib.parse import quote, urljoin, urlsplit, urlunsplit
+
+import httpx
+
+logger = logging.getLogger(__name__)
+
+USER_AGENT = "SunehaBot/0.1 (+https://github.com/maroozm/suneha; educational notice aggregator)"
+
+
+def normalize_url(base_url: str, href: str) -> str:
+    """Resolve relative links and percent-encode raw spaces without double-encoding."""
+    cleaned = href.strip()
+    joined = urljoin(base_url, cleaned)
+    parts = urlsplit(joined)
+    encoded_path = quote(parts.path, safe="/:@!$&'()*+,;=-._~%")
+    encoded_query = quote(parts.query, safe="=&:@!$'()*+,;/-._~%?")
+    return urlunsplit((parts.scheme, parts.netloc, encoded_path, encoded_query, ""))
+
+
+def make_notice_id(canonical_url: str) -> str:
+    """Deterministic 16-char ID so overlapping feeds deduplicate cleanly."""
+    return hashlib.sha256(canonical_url.encode("utf-8")).hexdigest()[:16]
+
+
+@dataclass(frozen=True)
+class PageFetchResult:
+    not_modified: bool
+    html: str | None
+    last_modified: str | None
+    etag: str | None
+
+
+@dataclass(frozen=True)
+class PdfDownloadResult:
+    data: bytes
+    last_modified: str | None
+
+
+def create_http_client(timeout_seconds: float = 30.0) -> httpx.Client:
+    return httpx.Client(
+        timeout=httpx.Timeout(timeout_seconds, connect=15.0),
+        follow_redirects=True,
+        headers={"User-Agent": USER_AGENT},
+    )
+
+
+def fetch_page(
+    client: httpx.Client,
+    url: str,
+    last_modified: str | None = None,
+    etag: str | None = None,
+    retries: int = 3,
+) -> PageFetchResult:
+    """Fetch HTML with conditional GET (If-Modified-Since / If-None-Match) and retries."""
+    headers: dict[str, str] = {}
+    if last_modified:
+        headers["If-Modified-Since"] = last_modified
+    if etag:
+        headers["If-None-Match"] = etag
+
+    last_exc: Exception | None = None
+    for attempt in range(1, retries + 1):
+        try:
+            resp = client.get(url, headers=headers)
+            if resp.status_code == 304:
+                return PageFetchResult(
+                    not_modified=True,
+                    html=None,
+                    last_modified=resp.headers.get("Last-Modified") or last_modified,
+                    etag=resp.headers.get("ETag") or etag,
+                )
+            resp.raise_for_status()
+            return PageFetchResult(
+                not_modified=False,
+                html=resp.text,
+                last_modified=resp.headers.get("Last-Modified"),
+                etag=resp.headers.get("ETag"),
+            )
+        except (httpx.HTTPError, httpx.TimeoutException) as exc:
+            last_exc = exc
+            if attempt < retries:
+                sleep_s = 2**attempt
+                logger.warning(
+                    "Fetch %s failed (attempt %d/%d): %s; retrying in %ds",
+                    url,
+                    attempt,
+                    retries,
+                    exc,
+                    sleep_s,
+                )
+                time.sleep(sleep_s)
+    raise RuntimeError(f"Failed to fetch {url} after {retries} attempts: {last_exc}") from last_exc
+
+
+def head_pdf_metadata(client: httpx.Client, url: str) -> tuple[str | None, int | None]:
+    """Lightweight HEAD check to detect silent PDF overwrites without re-downloading."""
+    try:
+        resp = client.head(url)
+        if resp.status_code == 200:
+            lm = resp.headers.get("Last-Modified")
+            cl = resp.headers.get("Content-Length")
+            return lm, int(cl) if cl and cl.isdigit() else None
+    except httpx.HTTPError:
+        pass
+    return None, None
+
+
+def download_pdf(
+    client: httpx.Client,
+    url: str,
+    max_bytes: int,
+    retries: int = 3,
+) -> PdfDownloadResult:
+    """Download PDF with streaming size cap and %PDF magic-header verification."""
+    last_exc: Exception | None = None
+    for attempt in range(1, retries + 1):
+        try:
+            with client.stream("GET", url) as resp:
+                resp.raise_for_status()
+                chunks: list[bytes] = []
+                total = 0
+                for chunk in resp.iter_bytes():
+                    total += len(chunk)
+                    if total > max_bytes:
+                        raise ValueError(f"PDF exceeds max size ({max_bytes} bytes): {url}")
+                    chunks.append(chunk)
+                data = b"".join(chunks)
+                if not data.lstrip()[:5].startswith(b"%PDF-"):
+                    raise ValueError(
+                        f"Downloaded content is not a valid PDF (%PDF- missing): {url}"
+                    )
+                return PdfDownloadResult(
+                    data=data,
+                    last_modified=resp.headers.get("Last-Modified"),
+                )
+        except (httpx.HTTPError, httpx.TimeoutException) as exc:
+            last_exc = exc
+            if attempt < retries:
+                sleep_s = 2**attempt
+                logger.warning(
+                    "PDF download %s failed (attempt %d/%d): %s; retrying in %ds",
+                    url,
+                    attempt,
+                    retries,
+                    exc,
+                    sleep_s,
+                )
+                time.sleep(sleep_s)
+    raise RuntimeError(
+        f"Failed to download PDF {url} after {retries} attempts: {last_exc}"
+    ) from last_exc

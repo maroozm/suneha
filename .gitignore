@@ -1,0 +1,41 @@
+# Environment & secrets
+.env
+.env.*
+!.env.example
+.dev.vars
+*.pem
+*.key
+service-account*.json
+google-services.json
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+dist/
+build/
+
+# Node / Cloudflare Wrangler
+node_modules/
+.wrangler/
+.mf/
+npm-debug.log*
+
+# Android (future)
+android/.gradle/
+android/local.properties
+android/**/build/
+*.apk
+*.aab
+*.jks
+*.keystore
+
+# OS / Editors
+.DS_Store
+.idea/
+.vscode/
+*.swp

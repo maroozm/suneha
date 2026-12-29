@@ -1,0 +1,158 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any
+
+import httpx
+
+from suneha_scraper.models import NoticeSummary, PdfInspection, ScrapedNotice
+
+
+@dataclass(frozen=True)
+class KnownNoticeState:
+    id: str
+    official_url: str
+    pdf_sha256: str | None
+    pdf_last_modified: str | None
+    notified_at: str | None
+    ai_summarized: bool
+
+
+@dataclass(frozen=True)
+class SourceSyncState:
+    source_id: str
+    site_key: str
+    last_modified_header: str | None
+    last_etag: str | None
+    known_by_id: dict[str, KnownNoticeState]
+
+
+class SunehaApiClient:
+    """Authenticated client for the Cloudflare Worker /internal/* ingest API."""
+
+    def __init__(self, base_url: str, ingest_key: str, timeout: float = 30.0) -> None:
+        if not base_url or not ingest_key:
+            raise ValueError("SUNEHA_API_URL and SUNEHA_INGEST_KEY must be set for sync mode.")
+        self._base_url = base_url.rstrip("/")
+        self._client = httpx.Client(
+            base_url=self._base_url,
+            timeout=httpx.Timeout(timeout, connect=15.0),
+            headers={"Authorization": f"Bearer {ingest_key}"},
+        )
+
+    def close(self) -> None:
+        self._client.close()
+
+    def get_source_state(self, source_id: str) -> SourceSyncState:
+        resp = self._client.get(f"/internal/sources/{source_id}")
+        resp.raise_for_status()
+        data = resp.json()
+        src = data["source"]
+        known: dict[str, KnownNoticeState] = {}
+        for row in data.get("known_notices", []):
+            known[row["id"]] = KnownNoticeState(
+                id=row["id"],
+                official_url=row["official_url"],
+                pdf_sha256=row.get("pdf_sha256"),
+                pdf_last_modified=row.get("pdf_last_modified"),
+                notified_at=row.get("notified_at"),
+                ai_summarized=bool(row.get("ai_summarized")),
+            )
+        return SourceSyncState(
+            source_id=src["id"],
+            site_key=src["site_key"],
+            last_modified_header=src.get("last_modified_header"),
+            last_etag=src.get("last_etag"),
+            known_by_id=known,
+        )
+
+    def upload_pdf(
+        self,
+        r2_key: str,
+        pdf_bytes: bytes,
+        sha256: str,
+        official_url: str,
+    ) -> None:
+        resp = self._client.put(
+            f"/internal/pdfs/{r2_key}",
+            content=pdf_bytes,
+            headers={
+                "Content-Type": "application/pdf",
+                "X-PDF-SHA256": sha256,
+                "X-Official-URL": official_url,
+            },
+            timeout=httpx.Timeout(90.0, connect=15.0),
+        )
+        resp.raise_for_status()
+
+    def upsert_notice(
+        self,
+        notice: ScrapedNotice,
+        summary: NoticeSummary,
+        pdf: PdfInspection,
+        r2_key: str,
+        ai_summarized: bool,
+        ai_model: str | None,
+        mark_notified: bool = False,
+    ) -> None:
+        payload: dict[str, Any] = {
+            "id": notice.id,
+            "site_key": notice.site_key,
+            "source_id": notice.source_id,
+            "official_url": notice.official_url,
+            "raw_title": notice.raw_title,
+            "category": summary.category,
+            "advt_number": summary.advt_number,
+            "issued_date": summary.issued_date,
+            "apply_start_date": summary.apply_start_date,
+            "apply_end_date": summary.apply_end_date,
+            "total_posts": summary.total_posts,
+            "fee_summary": summary.fee_summary,
+            "departments": summary.departments,
+            "qualifications": summary.qualifications,
+            "cadres": summary.cadres,
+            "notification_title": summary.notification_title,
+            "one_line_summary": summary.one_line_summary,
+            "detailed_summary": summary.detailed_summary,
+            "highlights": summary.highlights,
+            "ai_summarized": ai_summarized,
+            "ai_model": ai_model if ai_summarized else None,
+            "pdf_r2_key": r2_key,
+            "pdf_sha256": pdf.sha256,
+            "pdf_last_modified": pdf.last_modified,
+            "pdf_size_bytes": pdf.size_bytes,
+            "pdf_page_count": pdf.page_count,
+            "pdf_is_scanned": pdf.is_scanned,
+            "mark_notified": mark_notified,
+        }
+        resp = self._client.post("/internal/notices", json=payload)
+        resp.raise_for_status()
+
+    def mark_notified(self, notice_id: str) -> None:
+        resp = self._client.post(f"/internal/notices/{notice_id}/notified")
+        resp.raise_for_status()
+
+    def record_sync_status(
+        self,
+        source_id: str,
+        started_at: str,
+        status: str,
+        last_modified_header: str | None = None,
+        last_etag: str | None = None,
+        items_found: int = 0,
+        items_new: int = 0,
+        items_updated: int = 0,
+        error_message: str | None = None,
+    ) -> None:
+        payload = {
+            "started_at": started_at,
+            "status": status,
+            "last_modified_header": last_modified_header,
+            "last_etag": last_etag,
+            "items_found": items_found,
+            "items_new": items_new,
+            "items_updated": items_updated,
+            "error_message": error_message,
+        }
+        resp = self._client.post(f"/internal/sources/{source_id}/sync-status", json=payload)
+        resp.raise_for_status()
