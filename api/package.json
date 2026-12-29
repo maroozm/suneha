@@ -10,9 +10,6 @@
     "db:migrate:local": "wrangler d1 migrations apply suneha-db --local",
     "db:migrate:remote": "wrangler d1 migrations apply suneha-db --remote"
   },
-  "dependencies": {
-    "hono": "^4.7.0"
-  },
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20250214.0",
     "typescript": "^5.7.3",
