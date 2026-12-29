@@ -131,21 +131,21 @@ fun formatDisplayDate(isoDate: String?, short: Boolean = false): String? {
     }.getOrNull()
 }
 
-fun daysUntilDate(isoDate: String?): Long? {
+fun daysUntilDate(isoDate: String?, today: LocalDate = LocalDate.now()): Long? {
     if (isoDate.isNullOrBlank()) return null
     return runCatching {
         val target = LocalDate.parse(isoDate.take(10))
-        ChronoUnit.DAYS.between(LocalDate.now(), target)
+        ChronoUnit.DAYS.between(today, target)
     }.getOrNull()
 }
 
-fun isFutureOrToday(isoDate: String?): Boolean {
-    val days = daysUntilDate(isoDate) ?: return false
+fun isFutureOrToday(isoDate: String?, today: LocalDate = LocalDate.now()): Boolean {
+    val days = daysUntilDate(isoDate, today) ?: return false
     return days >= 0L
 }
 
-fun deadlineCountdownText(isoDate: String?): String? {
-    val days = daysUntilDate(isoDate) ?: return null
+fun deadlineCountdownText(isoDate: String?, today: LocalDate = LocalDate.now()): String? {
+    val days = daysUntilDate(isoDate, today) ?: return null
     return when {
         days < 0 -> "Closed"
         days == 0L -> "Closes today"
@@ -155,8 +155,12 @@ fun deadlineCountdownText(isoDate: String?): String? {
     }
 }
 
-fun eventCountdownText(isoDate: String?, category: String = ""): String? {
-    val days = daysUntilDate(isoDate) ?: return null
+fun eventCountdownText(
+    isoDate: String?,
+    category: String = "",
+    today: LocalDate = LocalDate.now(),
+): String? {
+    val days = daysUntilDate(isoDate, today) ?: return null
     val prefix = when (category) {
         "dv_notice" -> "DV"
         "exam_update", "admit_card" -> "Exam"

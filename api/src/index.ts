@@ -9,11 +9,18 @@ import {
 } from "./types";
 import { runHeadWatcher } from "./watcher";
 
-const CORS_HEADERS: Record<string, string> = {
+export const CORS_HEADERS: Record<string, string> = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, HEAD, OPTIONS",
   "Access-Control-Allow-Headers": "Content-Type, If-None-Match",
+  "Access-Control-Expose-Headers": "ETag",
 };
+
+export const PUBLIC_CACHE_CONTROL =
+  "public, max-age=60, s-maxage=180, stale-while-revalidate=60";
+
+const SYNC_RUN_RETENTION_DAYS = 14;
+const KNOWN_NOTICES_LIMIT = 1000;
 
 function jsonResponse(
   data: unknown,
@@ -29,7 +36,51 @@ function jsonResponse(
   });
 }
 
-function safeJsonArray(raw: string | null | undefined): string[] {
+export async function computeWeakEtag(body: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(body));
+  const bytes = new Uint8Array(digest).subarray(0, 12);
+  let hex = "";
+  for (const byte of bytes) {
+    hex += byte.toString(16).padStart(2, "0");
+  }
+  return `W/"${hex}"`;
+}
+
+export function etagMatches(ifNoneMatchHeader: string | null, etag: string): boolean {
+  if (!ifNoneMatchHeader) return false;
+  const normalize = (value: string) => value.trim().replace(/^W\//i, "");
+  const target = normalize(etag);
+  return ifNoneMatchHeader
+    .split(",")
+    .map((part) => part.trim())
+    .some((candidate) => candidate === "*" || normalize(candidate) === target);
+}
+
+async function cachedJsonResponse(
+  request: Request,
+  data: unknown,
+  cacheControl = PUBLIC_CACHE_CONTROL
+): Promise<Response> {
+  const body = JSON.stringify(data);
+  const etag = await computeWeakEtag(body);
+  const sharedHeaders: Record<string, string> = {
+    ...CORS_HEADERS,
+    "Cache-Control": cacheControl,
+    ETag: etag,
+  };
+  if (etagMatches(request.headers.get("If-None-Match"), etag)) {
+    return new Response(null, { status: 304, headers: sharedHeaders });
+  }
+  return new Response(body, {
+    status: 200,
+    headers: {
+      ...sharedHeaders,
+      "Content-Type": "application/json; charset=utf-8",
+    },
+  });
+}
+
+export function safeJsonArray(raw: string | null | undefined): string[] {
   if (!raw) return [];
   try {
     const parsed = JSON.parse(raw);
@@ -39,7 +90,7 @@ function safeJsonArray(raw: string | null | undefined): string[] {
   }
 }
 
-function toNoticeDto(row: NoticeRow, origin: string): NoticeDto {
+export function toNoticeDto(row: NoticeRow, origin: string): NoticeDto {
   return {
     id: row.id,
     site_key: row.site_key,
@@ -72,7 +123,7 @@ function toNoticeDto(row: NoticeRow, origin: string): NoticeDto {
   };
 }
 
-async function constantTimeEqual(a: string, b: string): Promise<boolean> {
+export async function constantTimeEqual(a: string, b: string): Promise<boolean> {
   const enc = new TextEncoder();
   const [hashA, hashB] = await Promise.all([
     crypto.subtle.digest("SHA-256", enc.encode(a)),
@@ -87,7 +138,7 @@ async function constantTimeEqual(a: string, b: string): Promise<boolean> {
   return diff === 0;
 }
 
-async function checkInternalAuth(request: Request, env: Env): Promise<Response | null> {
+export async function checkInternalAuth(request: Request, env: Env): Promise<Response | null> {
   if (!env.INGEST_API_KEY) {
     return jsonResponse({ error: "INGEST_API_KEY is not configured" }, 500);
   }
@@ -159,15 +210,11 @@ export default {
         `SELECT id, site_key, display_name, source_url, last_checked_at, last_changed_at, enabled
          FROM sources WHERE enabled = 1 ORDER BY site_key, id`
       ).all();
-      return jsonResponse(
-        {
-          disclaimer:
-            "Suneha aggregates publicly available notices for convenience and does not represent any government body. Always verify details against the linked official portals.",
-          sources: results,
-        },
-        200,
-        CORS_HEADERS
-      );
+      return cachedJsonResponse(request, {
+        disclaimer:
+          "Suneha aggregates publicly available notices for convenience and does not represent any government body. Always verify details against the linked official portals.",
+        sources: results,
+      });
     }
 
     if (method === "GET" && path === "/v1/notices") {
@@ -201,9 +248,9 @@ export default {
       if (query) {
         const like = `%${query}%`;
         where.push(
-          `(raw_title LIKE ? OR notification_title LIKE ? OR one_line_summary LIKE ? OR departments_json LIKE ? OR qualifications_json LIKE ? OR advt_number LIKE ?)`
+          `(raw_title LIKE ? OR notification_title LIKE ? OR one_line_summary LIKE ? OR departments_json LIKE ? OR qualifications_json LIKE ? OR cadres_json LIKE ? OR advt_number LIKE ?)`
         );
-        params.push(like, like, like, like, like, like);
+        params.push(like, like, like, like, like, like, like);
       }
       if (activeOnly) {
         where.push(`apply_end_date IS NOT NULL AND apply_end_date >= date('now')`);
@@ -225,19 +272,15 @@ export default {
         .bind(...params, limit, offset)
         .all<NoticeRow>();
 
-      return jsonResponse(
-        {
-          items: results.map((row) => toNoticeDto(row, url.origin)),
-          pagination: {
-            total,
-            limit,
-            offset,
-            has_more: offset + results.length < total,
-          },
+      return cachedJsonResponse(request, {
+        items: results.map((row) => toNoticeDto(row, url.origin)),
+        pagination: {
+          total,
+          limit,
+          offset,
+          has_more: offset + results.length < total,
         },
-        200,
-        CORS_HEADERS
-      );
+      });
     }
 
     const pdfMatch = path.match(/^\/v1\/notices\/([^/]+)\/pdf$/);
@@ -259,7 +302,7 @@ export default {
       }
 
       const expectedEtag = row.pdf_sha256 ? `"${row.pdf_sha256}"` : null;
-      if (expectedEtag && request.headers.get("If-None-Match") === expectedEtag) {
+      if (expectedEtag && etagMatches(request.headers.get("If-None-Match"), expectedEtag)) {
         return new Response(null, { status: 304, headers: CORS_HEADERS });
       }
 
@@ -286,15 +329,11 @@ export default {
       if (!row) {
         return jsonResponse({ error: "Notice not found" }, 404, CORS_HEADERS);
       }
-      return jsonResponse(
-        {
-          item: toNoticeDto(row, url.origin),
-          disclaimer:
-            "AI-generated summary — always verify exact dates and eligibility in the official PDF.",
-        },
-        200,
-        CORS_HEADERS
-      );
+      return cachedJsonResponse(request, {
+        item: toNoticeDto(row, url.origin),
+        disclaimer:
+          "AI-generated summary — always verify exact dates and eligibility in the official PDF.",
+      });
     }
 
     // -----------------------------------------------------------------------
@@ -315,9 +354,11 @@ export default {
         }
         const { results } = await env.DB.prepare(
           `SELECT id, official_url, pdf_r2_key, pdf_sha256, pdf_last_modified, notified_at, ai_summarized
-           FROM notices WHERE site_key = ?`
+           FROM notices WHERE site_key = ?
+           ORDER BY discovered_at DESC
+           LIMIT ?`
         )
-          .bind(source.site_key)
+          .bind(source.site_key, KNOWN_NOTICES_LIMIT)
           .all();
         return jsonResponse({ source, known_notices: results });
       }
@@ -572,6 +613,15 @@ export default {
             payload.items_updated ?? 0,
             payload.error_message ?? null
           )
+          .run();
+
+        const cutoffIso = new Date(
+          Date.now() - SYNC_RUN_RETENTION_DAYS * 24 * 60 * 60 * 1000
+        ).toISOString();
+        await env.DB.prepare(
+          `DELETE FROM sync_runs WHERE datetime(started_at) < datetime(?)`
+        )
+          .bind(cutoffIso)
           .run();
 
         return jsonResponse({ ok: true });

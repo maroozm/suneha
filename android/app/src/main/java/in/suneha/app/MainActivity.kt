@@ -52,6 +52,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import `in`.suneha.app.data.store.ThemeMode
 import `in`.suneha.app.notifications.NotificationHelper
 import `in`.suneha.app.ui.SunehaViewModel
+import `in`.suneha.app.ui.components.OnboardingDialog
 import `in`.suneha.app.ui.screens.DeadlinesScreen
 import `in`.suneha.app.ui.screens.DetailScreen
 import `in`.suneha.app.ui.screens.HomeScreen
@@ -142,6 +143,11 @@ private fun SunehaAppShell(
     val context = LocalContext.current
     val uiState by vm.uiState.collectAsStateWithLifecycle()
     val prefs by vm.preferences.collectAsStateWithLifecycle()
+    val preferencesLoaded by vm.preferencesLoaded.collectAsStateWithLifecycle()
+
+    if (preferencesLoaded && !prefs.hasCompletedOnboarding) {
+        OnboardingDialog(onComplete = vm::completeOnboarding)
+    }
 
     var currentTab by rememberSaveable(stateSaver = TopTabSaver) { mutableStateOf(TopTab.HOME) }
     var activeNoticeId by rememberSaveable { mutableStateOf<String?>(null) }

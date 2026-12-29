@@ -1,0 +1,108 @@
+package `in`.suneha.app
+
+import `in`.suneha.app.data.model.NoticeDetailResponse
+import `in`.suneha.app.data.model.NoticesResponse
+import `in`.suneha.app.data.model.SourcesResponse
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class NoticeModelsSerializationTest {
+    private val json = Json {
+        ignoreUnknownKeys = true
+        coerceInputValues = true
+    }
+
+    @Test
+    fun decodesNoticesResponseIgnoringUnknownFields() {
+        val raw = """
+            {
+              "items": [
+                {
+                  "id": "abc123",
+                  "site_key": "jkssb",
+                  "source_id": "jkssb_whatsnew",
+                  "official_url": "https://jkssb.nic.in/Pdf/Test.pdf",
+                  "cached_pdf_url": "https://api.suneha.in/v1/notices/abc123/pdf",
+                  "raw_title": "Advertisement Notice No. 17 of 2026",
+                  "category": "advertisement",
+                  "advt_number": "17 of 2026",
+                  "apply_end_date": "2027-02-28",
+                  "total_posts": 187,
+                  "departments": ["Police"],
+                  "qualifications": ["10+2"],
+                  "notification_title": "JKSSB Advt 17/2026",
+                  "one_line_summary": "187 Police Constable posts",
+                  "ai_summarized": true,
+                  "pdf_is_scanned": false,
+                  "future_field": "ignored"
+                }
+              ],
+              "pagination": {
+                "total": 1,
+                "limit": 20,
+                "offset": 0,
+                "has_more": false
+              }
+            }
+        """.trimIndent()
+
+        val decoded = json.decodeFromString<NoticesResponse>(raw)
+        assertEquals(1, decoded.items.size)
+        val item = decoded.items.first()
+        assertEquals("abc123", item.id)
+        assertEquals("17 of 2026", item.advtNumber)
+        assertEquals("2027-02-28", item.applyEndDate)
+        assertEquals(187, item.totalPosts)
+        assertTrue(item.aiSummarized)
+        assertFalse(item.pdfIsScanned)
+        assertEquals(listOf("Police"), item.departments)
+        assertFalse(decoded.pagination.hasMore)
+
+        val roundTrip = json.decodeFromString<NoticesResponse>(json.encodeToString(decoded))
+        assertEquals(decoded, roundTrip)
+    }
+
+    @Test
+    fun decodesNoticeDetailAndSourcesWithMissingOptionals() {
+        val detailRaw = """
+            {
+              "item": {
+                "id": "n2",
+                "site_key": "jkssb",
+                "source_id": "jkssb_advertisements",
+                "official_url": "https://jkssb.nic.in/Pdf/n2.pdf",
+                "raw_title": "Notice 2",
+                "notification_title": "Notice 2",
+                "one_line_summary": "Quick summary"
+              }
+            }
+        """.trimIndent()
+        val detail = json.decodeFromString<NoticeDetailResponse>(detailRaw)
+        assertEquals("general", detail.item.category)
+        assertNull(detail.item.cachedPdfUrl)
+        assertEquals(emptyList<String>(), detail.item.highlights)
+        assertEquals("", detail.disclaimer)
+
+        val sourcesRaw = """
+            {
+              "disclaimer": "Independent app",
+              "sources": [
+                {
+                  "id": "jkssb_whatsnew",
+                  "site_key": "jkssb",
+                  "display_name": "JKSSB — What's New",
+                  "source_url": "https://jkssb.nic.in/Whatsnew.html"
+                }
+              ]
+            }
+        """.trimIndent()
+        val sources = json.decodeFromString<SourcesResponse>(sourcesRaw)
+        assertEquals("Independent app", sources.disclaimer)
+        assertEquals("https://jkssb.nic.in/Whatsnew.html", sources.sources.first().sourceUrl)
+    }
+}
