@@ -848,6 +848,7 @@ version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "beautifulsoup4" },
+    { name = "certifi" },
     { name = "google-auth" },
     { name = "google-genai" },
     { name = "httpx" },
@@ -865,6 +866,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "beautifulsoup4", specifier = ">=4.12.3" },
+    { name = "certifi", specifier = ">=2025.1.31" },
     { name = "google-auth", specifier = ">=2.35.0" },
     { name = "google-genai", specifier = ">=1.5.0" },
     { name = "httpx", specifier = ">=0.28.0" },

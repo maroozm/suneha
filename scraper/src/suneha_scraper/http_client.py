@@ -2,15 +2,35 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import ssl
 import time
 from dataclasses import dataclass
+from importlib import resources
 from urllib.parse import quote, urljoin, urlsplit, urlunsplit
 
+import certifi
 import httpx
 
 logger = logging.getLogger(__name__)
 
 USER_AGENT = "SunehaBot/0.1 (+https://github.com/maroozm/suneha; educational notice aggregator)"
+
+
+def build_ssl_context() -> ssl.SSLContext:
+    """Create strict TLS context with certifi roots + Let's Encrypt Root YR cross-sign.
+
+    Some .nic.in portals (e.g. jkssb.nic.in) serve Let's Encrypt Generation Y (YR1)
+    short chains without the cross-sign intermediate to ISRG Root X1. Loading the
+    official ISRG Root X1-signed Root YR intermediate preserves strict verification
+    on Linux runners without disabling TLS checks.
+    """
+    ctx = ssl.create_default_context(cafile=certifi.where())
+    try:
+        cert_file = resources.files("suneha_scraper.certs").joinpath("root-yr-by-x1.pem")
+        ctx.load_verify_locations(cadata=cert_file.read_text(encoding="utf-8"))
+    except Exception as exc:
+        logger.warning("Could not load bundled Root YR cross-sign PEM: %s", exc)
+    return ctx
 
 
 def normalize_url(base_url: str, href: str) -> str:
@@ -46,6 +66,7 @@ def create_http_client(timeout_seconds: float = 30.0) -> httpx.Client:
     return httpx.Client(
         timeout=httpx.Timeout(timeout_seconds, connect=15.0),
         follow_redirects=True,
+        verify=build_ssl_context(),
         headers={"User-Agent": USER_AGENT},
     )
 
