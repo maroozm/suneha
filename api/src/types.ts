@@ -132,6 +132,7 @@ export interface UpsertNoticePayload {
   pdf_size_bytes?: number | null;
   pdf_page_count?: number | null;
   pdf_is_scanned?: boolean;
+  clear_pdf?: boolean;
   mark_notified?: boolean;
 }
 

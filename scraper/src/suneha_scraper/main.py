@@ -10,14 +10,16 @@ from pathlib import Path
 import httpx
 
 from suneha_scraper.adapters import get_adapters
+from suneha_scraper.adapters.jkssb import filter_notices_since
 from suneha_scraper.api_client import SunehaApiClient
-from suneha_scraper.config import ScraperConfig
+from suneha_scraper.config import ScraperConfig, normalize_cutoff_date, should_cache_pdf
 from suneha_scraper.http_client import (
     create_http_client,
     download_pdf,
     fetch_page,
     head_pdf_metadata,
 )
+from suneha_scraper.models import ScrapedNotice
 from suneha_scraper.notifier import FcmNotifier
 from suneha_scraper.pdf_utils import inspect_pdf
 from suneha_scraper.summarizer import GeminiSummarizer, build_fallback_summary
@@ -44,8 +46,22 @@ def run_dry_run(
     limit: int,
     do_download: bool,
     do_summarize: bool,
+    since_date: str | None = None,
+    cache_pdfs_after: str | None = None,
 ) -> int:
     adapters = get_adapters(source_ids)
+    effective_cutoff = (
+        normalize_cutoff_date(cache_pdfs_after)
+        if cache_pdfs_after is not None
+        else config.pdf_cache_after_date
+    )
+    effective_since = (
+        normalize_cutoff_date(since_date)
+        if since_date is not None
+        else config.min_notice_date
+    )
+    today_iso = datetime.now(UTC).strftime("%Y-%m-%d")
+
     summarizer = (
         GeminiSummarizer(
             config.gemini_api_key,
@@ -60,23 +76,34 @@ def run_dry_run(
 
     with create_http_client(config.http_timeout_seconds) as http:
         for adapter in adapters:
+            if since_date is not None or limit > adapter.max_scan_items:
+                adapter.max_scan_items = max(
+                    adapter.max_scan_items,
+                    limit + 50,
+                    800 if since_date else 0,
+                )
             logger.info("Fetching %s (%s)...", adapter.source_id, adapter.url)
             page = fetch_page(http, adapter.url)
             assert page.html is not None
             items = adapter.parse(page.html)
+            if effective_since:
+                items = filter_notices_since(items, effective_since)
             logger.info(
-                "%s: parsed %d notices (Last-Modified: %s)",
+                "%s: parsed %d notices (since=%s, pdf_cache_after=%s, Last-Modified: %s)",
                 adapter.source_id,
                 len(items),
+                effective_since or "none",
+                effective_cutoff or "none",
                 page.last_modified,
             )
             for idx, item in enumerate(items[:limit], start=1):
+                will_cache = should_cache_pdf(item.hint_date, effective_cutoff, today_iso)
                 print(
                     f"  [{idx}] id={item.id} cat={item.hint_category} "
-                    f"date={item.hint_date} | {item.raw_title[:90]}"
+                    f"date={item.hint_date} cache_pdf={will_cache} | {item.raw_title[:85]}"
                 )
                 print(f"      url={item.official_url}")
-                if do_download or do_summarize:
+                if (do_download or do_summarize) and will_cache:
                     dl = download_pdf(http, item.official_url, max_bytes=config.max_pdf_bytes)
                     pdf = inspect_pdf(dl.data, last_modified=dl.last_modified)
                     print(
@@ -97,6 +124,9 @@ def run_dry_run(
                             f"posts={summary.total_posts}"
                         )
                     time.sleep(config.request_delay_seconds)
+                elif do_summarize and not will_cache:
+                    summary = build_fallback_summary(item, pdf=None)
+                    print(f"      metadata-only fallback title={summary.notification_title}")
     return 0
 
 
@@ -107,9 +137,24 @@ def run_sync(
     limit: int | None,
     force: bool,
     send_notifications: bool,
+    since_date: str | None = None,
+    cache_pdfs_after: str | None = None,
+    prune_pdfs_through: str | None = None,
 ) -> int:
     adapters = get_adapters(source_ids)
     api = SunehaApiClient(config.api_url, config.ingest_key, timeout=config.http_timeout_seconds)
+    effective_cutoff = (
+        normalize_cutoff_date(cache_pdfs_after)
+        if cache_pdfs_after is not None
+        else config.pdf_cache_after_date
+    )
+    effective_since = (
+        normalize_cutoff_date(since_date)
+        if since_date is not None
+        else config.min_notice_date
+    )
+    today_iso = datetime.now(UTC).strftime("%Y-%m-%d")
+
     summarizer = (
         GeminiSummarizer(
             config.gemini_api_key,
@@ -129,21 +174,56 @@ def run_sync(
         logger.warning("GEMINI_API_KEY not set — storing deterministic fallback summaries.")
     if not seed and send_notifications and not notifier:
         logger.info("FCM_SERVICE_ACCOUNT_JSON not configured — skipping push notifications.")
+    logger.info(
+        "PDF caching policy: only cache PDFs strictly after %s (min_notice_date=%s)",
+        effective_cutoff or "ALL_DATES",
+        effective_since or "none",
+    )
 
-    max_per_source = limit if limit is not None else config.max_new_per_run
+    max_per_source = (
+        limit
+        if limit is not None
+        else (500 if since_date is not None else config.max_new_per_run)
+    )
+    ignore_conditional_headers = bool(force or since_date is not None)
     exit_code = 0
 
     try:
+        if prune_pdfs_through:
+            cutoff_to_prune = normalize_cutoff_date(prune_pdfs_through)
+            if cutoff_to_prune:
+                try:
+                    prune_res = api.prune_cached_pdfs(cutoff_to_prune)
+                    logger.info(
+                        "Pruned %s cached R2 PDF(s) on or before %s",
+                        prune_res.get("pruned", 0),
+                        cutoff_to_prune,
+                    )
+                except Exception as exc:
+                    logger.warning("Could not run /internal/pdfs/prune (%s) — continuing sync.", exc)
+
+        # Track IDs processed in earlier sources during this run so overlapping feeds
+        # (e.g. Whatsnew.html and Advertisement.html) don't re-summarize the same notice twice.
+        processed_in_run: set[str] = set()
+
         with create_http_client(config.http_timeout_seconds) as http:
             for adapter in adapters:
+                if since_date is not None or max_per_source > adapter.max_scan_items:
+                    adapter.max_scan_items = max(
+                        adapter.max_scan_items,
+                        max_per_source + 50,
+                        800 if since_date is not None else 0,
+                    )
                 started_at = datetime.now(UTC).isoformat().replace("+00:00", "Z")
                 try:
                     state = api.get_source_state(adapter.source_id)
                     page = fetch_page(
                         http,
                         adapter.url,
-                        last_modified=None if force else state.last_modified_header,
-                        etag=None if force else state.last_etag,
+                        last_modified=None
+                        if ignore_conditional_headers
+                        else state.last_modified_header,
+                        etag=None if ignore_conditional_headers else state.last_etag,
                     )
 
                     if page.not_modified:
@@ -159,18 +239,24 @@ def run_sync(
                         continue
 
                     assert page.html is not None
-                    items = adapter.parse(page.html)
-                    if not items:
+                    raw_items = adapter.parse(page.html)
+                    if not raw_items:
                         raise RuntimeError(
                             f"Parser returned 0 items for {adapter.url} — possible layout change."
                         )
+                    items = (
+                        filter_notices_since(raw_items, effective_since)
+                        if effective_since
+                        else raw_items
+                    )
 
                     items_new = 0
                     items_updated = 0
                     processed = 0
+                    metadata_only_queue: list[tuple[ScrapedNotice, bool]] = []
 
                     for idx, item in enumerate(items):
-                        if processed >= max_per_source:
+                        if processed + len(metadata_only_queue) >= max_per_source:
                             logger.info(
                                 "%s: reached max_per_source=%d, deferring remaining items to next run.",
                                 adapter.source_id,
@@ -178,12 +264,40 @@ def run_sync(
                             )
                             break
 
+                        if item.id in processed_in_run:
+                            continue
+
                         existing = state.known_by_id.get(item.id)
+                        want_pdf_cache = should_cache_pdf(
+                            item.hint_date, effective_cutoff, today_iso
+                        )
+
+                        # Path A: Pre-cutoff / historical notice -> metadata + official JKSSB link only
+                        if not want_pdf_cache:
+                            needs_resummarize = bool(
+                                existing is not None
+                                and not existing.ai_summarized
+                                and summarizer
+                                and force
+                            )
+                            needs_pdf_uncache = bool(
+                                existing is not None
+                                and existing.has_cached_pdf
+                                and prune_pdfs_through
+                            )
+                            if existing is not None and not (
+                                needs_resummarize or needs_pdf_uncache
+                            ):
+                                continue
+                            metadata_only_queue.append((item, existing is not None))
+                            processed_in_run.add(item.id)
+                            continue
+
+                        # Path B: Post-cutoff notice (> PDF_CACHE_AFTER_DATE) -> full PDF download + R2 cache
                         is_update = False
                         needs_resummarize = bool(
                             existing is not None
-                            and not existing.ai_summarized
-                            and summarizer
+                            and (not existing.ai_summarized or not existing.has_cached_pdf)
                             and force
                         )
 
@@ -209,6 +323,7 @@ def run_sync(
                         if (
                             existing is not None
                             and existing.pdf_sha256 == pdf.sha256
+                            and existing.has_cached_pdf
                             and not needs_resummarize
                         ):
                             logger.info(
@@ -225,23 +340,39 @@ def run_sync(
                         else:
                             summary, ai_used = build_fallback_summary(item, pdf), False
 
-                        r2_key = _r2_key_for(
-                            item.site_key, item.id, summary.issued_date or item.hint_date
-                        )
-                        if existing is None or existing.pdf_sha256 != pdf.sha256:
-                            api.upload_pdf(r2_key, pdf.data, pdf.sha256, item.official_url)
+                        resolved_date = summary.issued_date or item.hint_date
+                        if should_cache_pdf(resolved_date, effective_cutoff, today_iso):
+                            r2_key: str | None = _r2_key_for(
+                                item.site_key, item.id, resolved_date
+                            )
+                            if (
+                                existing is None
+                                or not existing.has_cached_pdf
+                                or existing.pdf_sha256 != pdf.sha256
+                            ):
+                                assert r2_key is not None
+                                api.upload_pdf(r2_key, pdf.data, pdf.sha256, item.official_url)
+                            pdf_for_upsert = pdf
+                            clear_pdf_flag = False
+                        else:
+                            r2_key = None
+                            pdf_for_upsert = None
+                            clear_pdf_flag = True
+
                         api.upsert_notice(
                             notice=item,
                             summary=summary,
-                            pdf=pdf,
+                            pdf=pdf_for_upsert,
                             r2_key=r2_key,
                             ai_summarized=ai_used,
                             ai_model=summarizer.last_used_model
                             if (summarizer and ai_used)
                             else None,
                             mark_notified=seed,
+                            clear_pdf=clear_pdf_flag,
                         )
 
+                        processed_in_run.add(item.id)
                         if is_update:
                             items_updated += 1
                         else:
@@ -253,6 +384,47 @@ def run_sync(
                                 api.mark_notified(item.id)
 
                         time.sleep(config.request_delay_seconds)
+
+                    # Flush queued metadata-only historical notices in fast batches (no PDF downloads)
+                    if metadata_only_queue:
+                        only_notices = [pair[0] for pair in metadata_only_queue]
+                        logger.info(
+                            "%s: summarizing %d pre-cutoff notice(s) in metadata-only mode (no R2 PDF cache)...",
+                            adapter.source_id,
+                            len(only_notices),
+                        )
+                        if summarizer:
+                            batch_summaries = summarizer.summarize_metadata_batch(only_notices)
+                        else:
+                            batch_summaries = {
+                                n.id: (build_fallback_summary(n, pdf=None), None)
+                                for n in only_notices
+                            }
+
+                        for item, was_existing in metadata_only_queue:
+                            summary, model_used = batch_summaries[item.id]
+                            is_historical_archive = bool(
+                                (summary.issued_date or item.hint_date or today_iso) < today_iso
+                            )
+                            api.upsert_notice(
+                                notice=item,
+                                summary=summary,
+                                pdf=None,
+                                r2_key=None,
+                                ai_summarized=model_used is not None,
+                                ai_model=model_used,
+                                mark_notified=bool(seed or is_historical_archive),
+                                clear_pdf=bool(prune_pdfs_through),
+                            )
+                            if was_existing:
+                                items_updated += 1
+                            else:
+                                items_new += 1
+                            processed += 1
+
+                            if notifier and not seed and not is_historical_archive:
+                                if notifier.send_notice(item, summary):
+                                    api.mark_notified(item.id)
 
                     api.record_sync_status(
                         source_id=adapter.source_id,
@@ -368,6 +540,16 @@ def cli(argv: list[str] | None = None) -> None:
     p_dry.add_argument(
         "--summarize", action="store_true", help="Also download & summarize with Gemini"
     )
+    p_dry.add_argument(
+        "--since",
+        default=None,
+        help="Scan historical notices issued on or after YYYY-MM-DD (e.g. 2026-04-01)",
+    )
+    p_dry.add_argument(
+        "--cache-pdfs-after",
+        default=None,
+        help="Only cache PDFs for notices strictly after YYYY-MM-DD (or 'none')",
+    )
 
     p_sync = sub.add_parser("sync", help="Run full sync into Cloudflare R2 + D1 (+ FCM push)")
     p_sync.add_argument("--source", action="append", help="Specific source_id (repeatable)")
@@ -381,6 +563,21 @@ def cli(argv: list[str] | None = None) -> None:
         "--force", action="store_true", help="Ignore Last-Modified/ETag and force HTML parse"
     )
     p_sync.add_argument("--no-notify", action="store_true", help="Skip sending FCM notifications")
+    p_sync.add_argument(
+        "--since",
+        default=None,
+        help="Backfill historical notices issued on or after YYYY-MM-DD (e.g. 2026-04-01)",
+    )
+    p_sync.add_argument(
+        "--cache-pdfs-after",
+        default=None,
+        help="Only cache PDFs in R2 for notices strictly after YYYY-MM-DD (default: PDF_CACHE_AFTER_DATE)",
+    )
+    p_sync.add_argument(
+        "--prune-pdfs-through",
+        default=None,
+        help="Remove cached R2 PDFs on or before YYYY-MM-DD while keeping D1 metadata",
+    )
 
     p_test = sub.add_parser(
         "test-push", help="Send a real FCM verification push to a topic or device token"
@@ -405,7 +602,15 @@ def cli(argv: list[str] | None = None) -> None:
     config = ScraperConfig.from_env()
 
     if args.command == "dry-run":
-        code = run_dry_run(config, args.source, args.limit, args.download, args.summarize)
+        code = run_dry_run(
+            config,
+            args.source,
+            args.limit,
+            args.download,
+            args.summarize,
+            since_date=args.since,
+            cache_pdfs_after=args.cache_pdfs_after,
+        )
     elif args.command == "test-push":
         code = run_test_push(
             config,
@@ -418,7 +623,17 @@ def cli(argv: list[str] | None = None) -> None:
             args.token,
         )
     else:
-        code = run_sync(config, args.source, args.seed, args.limit, args.force, not args.no_notify)
+        code = run_sync(
+            config,
+            args.source,
+            args.seed,
+            args.limit,
+            args.force,
+            not args.no_notify,
+            since_date=args.since,
+            cache_pdfs_after=args.cache_pdfs_after,
+            prune_pdfs_through=args.prune_pdfs_through,
+        )
 
     sys.exit(code)
 

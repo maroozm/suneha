@@ -149,7 +149,8 @@ class NoticeRepository(
 
     suspend fun getOrDownloadPdf(notice: NoticeItem): File {
         getCachedPdfFile(notice.id)?.let { return it }
-        val url = notice.cachedPdfUrl ?: notice.officialUrl
+        val url = notice.cachedPdfUrl?.takeIf { it.isNotBlank() }
+            ?: throw IllegalStateException("Archived notice — open directly via official JKSSB link")
         val target = File(pdfDir, "${notice.id}.pdf")
         return api.downloadPdf(url, target)
     }

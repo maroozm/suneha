@@ -12,6 +12,7 @@ from suneha_scraper.models import NoticeSummary, PdfInspection, ScrapedNotice
 class KnownNoticeState:
     id: str
     official_url: str
+    has_cached_pdf: bool
     pdf_sha256: str | None
     pdf_last_modified: str | None
     notified_at: str | None
@@ -53,6 +54,7 @@ class SunehaApiClient:
             known[row["id"]] = KnownNoticeState(
                 id=row["id"],
                 official_url=row["official_url"],
+                has_cached_pdf=bool(row.get("pdf_r2_key") or row.get("pdf_sha256")),
                 pdf_sha256=row.get("pdf_sha256"),
                 pdf_last_modified=row.get("pdf_last_modified"),
                 notified_at=row.get("notified_at"),
@@ -89,11 +91,12 @@ class SunehaApiClient:
         self,
         notice: ScrapedNotice,
         summary: NoticeSummary,
-        pdf: PdfInspection,
-        r2_key: str,
-        ai_summarized: bool,
-        ai_model: str | None,
+        pdf: PdfInspection | None = None,
+        r2_key: str | None = None,
+        ai_summarized: bool = False,
+        ai_model: str | None = None,
         mark_notified: bool = False,
+        clear_pdf: bool = False,
     ) -> None:
         payload: dict[str, Any] = {
             "id": notice.id,
@@ -119,15 +122,25 @@ class SunehaApiClient:
             "ai_summarized": ai_summarized,
             "ai_model": ai_model if ai_summarized else None,
             "pdf_r2_key": r2_key,
-            "pdf_sha256": pdf.sha256,
-            "pdf_last_modified": pdf.last_modified,
-            "pdf_size_bytes": pdf.size_bytes,
-            "pdf_page_count": pdf.page_count,
-            "pdf_is_scanned": pdf.is_scanned,
+            "pdf_sha256": pdf.sha256 if pdf else None,
+            "pdf_last_modified": pdf.last_modified if pdf else None,
+            "pdf_size_bytes": pdf.size_bytes if pdf else None,
+            "pdf_page_count": pdf.page_count if pdf else None,
+            "pdf_is_scanned": pdf.is_scanned if pdf else False,
+            "clear_pdf": clear_pdf,
             "mark_notified": mark_notified,
         }
         resp = self._client.post("/internal/notices", json=payload)
         resp.raise_for_status()
+
+    def prune_cached_pdfs(self, on_or_before: str) -> dict[str, Any]:
+        resp = self._client.post(
+            "/internal/pdfs/prune",
+            json={"on_or_before": on_or_before},
+            timeout=httpx.Timeout(90.0, connect=15.0),
+        )
+        resp.raise_for_status()
+        return resp.json()
 
     def mark_notified(self, notice_id: str) -> None:
         resp = self._client.post(f"/internal/notices/{notice_id}/notified")

@@ -314,12 +314,52 @@ export default {
           return jsonResponse({ error: "Source not found" }, 404);
         }
         const { results } = await env.DB.prepare(
-          `SELECT id, official_url, pdf_sha256, pdf_last_modified, notified_at, ai_summarized
+          `SELECT id, official_url, pdf_r2_key, pdf_sha256, pdf_last_modified, notified_at, ai_summarized
            FROM notices WHERE site_key = ?`
         )
           .bind(source.site_key)
           .all();
         return jsonResponse({ source, known_notices: results });
+      }
+
+      if (method === "POST" && path === "/internal/pdfs/prune") {
+        const body = (await request.json().catch(() => ({}))) as { on_or_before?: string };
+        const cutoff = body.on_or_before?.trim();
+        if (!cutoff || !/^\d{4}-\d{2}-\d{2}$/.test(cutoff)) {
+          return jsonResponse({ error: "on_or_before (YYYY-MM-DD) is required" }, 400);
+        }
+        const { results } = await env.DB.prepare(
+          `SELECT id, pdf_r2_key FROM notices
+           WHERE pdf_r2_key IS NOT NULL
+             AND COALESCE(issued_date, substr(discovered_at, 1, 10)) <= ?`
+        )
+          .bind(cutoff)
+          .all<{ id: string; pdf_r2_key: string }>();
+
+        for (const row of results) {
+          if (row.pdf_r2_key) {
+            await env.PDFS.delete(row.pdf_r2_key).catch(() => undefined);
+          }
+        }
+
+        if (results.length > 0) {
+          const now = new Date().toISOString();
+          await env.DB.prepare(
+            `UPDATE notices
+             SET pdf_r2_key = NULL,
+                 pdf_sha256 = NULL,
+                 pdf_last_modified = NULL,
+                 pdf_size_bytes = NULL,
+                 pdf_page_count = NULL,
+                 updated_at = ?
+             WHERE pdf_r2_key IS NOT NULL
+               AND COALESCE(issued_date, substr(discovered_at, 1, 10)) <= ?`
+          )
+            .bind(now, cutoff)
+            .run();
+        }
+
+        return jsonResponse({ ok: true, on_or_before: cutoff, pruned: results.length });
       }
 
       if (method === "PUT" && path.startsWith("/internal/pdfs/")) {
@@ -359,6 +399,18 @@ export default {
           : "general";
         const now = new Date().toISOString();
         const notifiedAt = payload.mark_notified ? now : null;
+        const clearPdf = Boolean(payload.clear_pdf);
+
+        if (clearPdf) {
+          const existingPdf = await env.DB.prepare(
+            `SELECT pdf_r2_key FROM notices WHERE id = ?`
+          )
+            .bind(payload.id)
+            .first<{ pdf_r2_key: string | null }>();
+          if (existingPdf?.pdf_r2_key) {
+            await env.PDFS.delete(existingPdf.pdf_r2_key).catch(() => undefined);
+          }
+        }
 
         await env.DB.prepare(
           `INSERT INTO notices (
@@ -400,12 +452,12 @@ export default {
               highlights_json = excluded.highlights_json,
               ai_summarized = excluded.ai_summarized,
               ai_model = excluded.ai_model,
-              pdf_r2_key = COALESCE(excluded.pdf_r2_key, notices.pdf_r2_key),
-              pdf_sha256 = COALESCE(excluded.pdf_sha256, notices.pdf_sha256),
-              pdf_last_modified = COALESCE(excluded.pdf_last_modified, notices.pdf_last_modified),
-              pdf_size_bytes = COALESCE(excluded.pdf_size_bytes, notices.pdf_size_bytes),
-              pdf_page_count = COALESCE(excluded.pdf_page_count, notices.pdf_page_count),
-              pdf_is_scanned = excluded.pdf_is_scanned,
+              pdf_r2_key = CASE WHEN ? THEN NULL ELSE COALESCE(excluded.pdf_r2_key, notices.pdf_r2_key) END,
+              pdf_sha256 = CASE WHEN ? THEN NULL ELSE COALESCE(excluded.pdf_sha256, notices.pdf_sha256) END,
+              pdf_last_modified = CASE WHEN ? THEN NULL ELSE COALESCE(excluded.pdf_last_modified, notices.pdf_last_modified) END,
+              pdf_size_bytes = CASE WHEN ? THEN NULL ELSE COALESCE(excluded.pdf_size_bytes, notices.pdf_size_bytes) END,
+              pdf_page_count = CASE WHEN ? THEN NULL ELSE COALESCE(excluded.pdf_page_count, notices.pdf_page_count) END,
+              pdf_is_scanned = CASE WHEN ? THEN 0 ELSE excluded.pdf_is_scanned END,
               notified_at = COALESCE(notices.notified_at, excluded.notified_at),
               updated_at = excluded.updated_at`
         )
@@ -432,15 +484,21 @@ export default {
             JSON.stringify(payload.highlights ?? []),
             payload.ai_summarized ? 1 : 0,
             payload.ai_model ?? null,
-            payload.pdf_r2_key ?? null,
-            payload.pdf_sha256 ?? null,
-            payload.pdf_last_modified ?? null,
-            payload.pdf_size_bytes ?? null,
-            payload.pdf_page_count ?? null,
-            payload.pdf_is_scanned ? 1 : 0,
+            clearPdf ? null : (payload.pdf_r2_key ?? null),
+            clearPdf ? null : (payload.pdf_sha256 ?? null),
+            clearPdf ? null : (payload.pdf_last_modified ?? null),
+            clearPdf ? null : (payload.pdf_size_bytes ?? null),
+            clearPdf ? null : (payload.pdf_page_count ?? null),
+            clearPdf ? 0 : (payload.pdf_is_scanned ? 1 : 0),
             notifiedAt,
             now,
-            now
+            now,
+            clearPdf ? 1 : 0,
+            clearPdf ? 1 : 0,
+            clearPdf ? 1 : 0,
+            clearPdf ? 1 : 0,
+            clearPdf ? 1 : 0,
+            clearPdf ? 1 : 0
           )
           .run();
 
