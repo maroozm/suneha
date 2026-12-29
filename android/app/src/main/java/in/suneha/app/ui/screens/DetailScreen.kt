@@ -1,0 +1,449 @@
+package `in`.suneha.app.ui.screens
+
+import android.content.Intent
+import android.net.Uri
+import android.widget.Toast
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.BookmarkBorder
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.PictureAsPdf
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import `in`.suneha.app.data.model.NoticeItem
+import `in`.suneha.app.ui.theme.CategoryVisuals
+import `in`.suneha.app.ui.theme.deadlineCountdownText
+import `in`.suneha.app.ui.theme.formatDisplayDate
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun DetailScreen(
+    notice: NoticeItem,
+    isDark: Boolean,
+    isBookmarked: Boolean,
+    isPdfCached: Boolean,
+    isPdfDownloading: Boolean,
+    onBack: () -> Unit,
+    onToggleBookmark: () -> Unit,
+    onOpenCachedPdf: () -> Unit,
+) {
+    val context = LocalContext.current
+    val visual = CategoryVisuals.forCategory(notice.category)
+    val accent = visual.accent(isDark)
+    val onAccent = visual.onAccent(isDark)
+    val container = visual.container(isDark)
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = {
+                    Text(
+                        text = visual.label,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                    )
+                },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
+                    }
+                },
+                actions = {
+                    IconButton(onClick = onToggleBookmark) {
+                        Icon(
+                            imageVector = if (isBookmarked) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
+                            contentDescription = "Bookmark",
+                            tint = if (isBookmarked) accent else MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                    IconButton(onClick = {
+                        val shareText = buildString {
+                            appendLine(notice.notificationTitle)
+                            appendLine(notice.oneLineSummary)
+                            appendLine()
+                            append("Official PDF: ${notice.officialUrl}")
+                        }
+                        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_TEXT, shareText)
+                        }
+                        context.startActivity(Intent.createChooser(sendIntent, "Share notice"))
+                    }) {
+                        Icon(Icons.Rounded.Share, contentDescription = "Share")
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background,
+                ),
+            )
+        },
+        containerColor = MaterialTheme.colorScheme.background,
+    ) { innerPadding ->
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                top = innerPadding.calculateTopPadding() + 8.dp,
+                bottom = innerPadding.calculateBottomPadding() + 28.dp,
+                start = 16.dp,
+                end = 16.dp,
+            ),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            item(key = "hero") {
+                Surface(
+                    shape = RoundedCornerShape(28.dp),
+                    color = container,
+                    border = BorderStroke(1.dp, accent.copy(alpha = 0.25f)),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(modifier = Modifier.padding(20.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = accent.copy(alpha = 0.18f),
+                            ) {
+                                Text(
+                                    text = notice.siteKey.uppercase() +
+                                        (notice.advtNumber?.let { " • Advt $it" } ?: ""),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = accent,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                                )
+                            }
+                            deadlineCountdownText(notice.applyEndDate)?.let { badge ->
+                                Surface(
+                                    shape = CircleShape,
+                                    color = accent,
+                                ) {
+                                    Text(
+                                        text = badge,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = onAccent,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                                    )
+                                }
+                            }
+                        }
+
+                        Spacer(Modifier.height(12.dp))
+                        Text(
+                            text = notice.notificationTitle,
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = notice.oneLineSummary,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+
+                        Spacer(Modifier.height(16.dp))
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            notice.totalPosts?.let {
+                                MetricBadge("Posts", "$it", accent)
+                            }
+                            formatDisplayDate(notice.issuedDate)?.let {
+                                MetricBadge("Issued", it, accent)
+                            }
+                            formatDisplayDate(notice.applyStartDate)?.let {
+                                MetricBadge("Opens", it, accent)
+                            }
+                            formatDisplayDate(notice.applyEndDate)?.let {
+                                MetricBadge("Closes", it, accent)
+                            }
+                            notice.pdfPageCount?.let {
+                                val sizeKb = (notice.pdfSizeBytes ?: 0L) / 1024L
+                                MetricBadge("PDF", "$it pp • ${sizeKb} KB", accent)
+                            }
+                        }
+                    }
+                }
+            }
+
+            item(key = "actions") {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Button(
+                        onClick = onOpenCachedPdf,
+                        enabled = !isPdfDownloading,
+                        shape = RoundedCornerShape(24.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = accent,
+                            contentColor = onAccent,
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(54.dp),
+                    ) {
+                        if (isPdfDownloading) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(20.dp),
+                                strokeWidth = 2.5.dp,
+                                color = onAccent,
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Text("Downloading cached PDF...", fontWeight = FontWeight.Bold)
+                        } else {
+                            Icon(Icons.Rounded.PictureAsPdf, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = if (isPdfCached) "Read Cached PDF (Offline)" else "Download & Read PDF",
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            runCatching {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(notice.officialUrl)))
+                            }.onFailure {
+                                Toast.makeText(context, "Could not open browser", Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                        shape = RoundedCornerShape(24.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp),
+                    ) {
+                        Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Open Official JKSSB PDF Link")
+                    }
+                }
+            }
+
+            if (notice.highlights.isNotEmpty()) {
+                item(key = "highlights") {
+                    Surface(
+                        shape = RoundedCornerShape(24.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(18.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Text(
+                                text = "Key Highlights",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            notice.highlights.forEach { point ->
+                                Row(
+                                    verticalAlignment = Alignment.Top,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.CheckCircle,
+                                        contentDescription = null,
+                                        tint = accent,
+                                        modifier = Modifier
+                                            .padding(top = 2.dp)
+                                            .size(16.dp),
+                                    )
+                                    Text(
+                                        text = point,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                }
+                            }
+                            notice.feeSummary?.takeIf { it.isNotBlank() }?.let { fee ->
+                                Text(
+                                    text = "Fee: $fee",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = accent,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (notice.departments.isNotEmpty() || notice.qualifications.isNotEmpty() || notice.cadres.isNotEmpty()) {
+                item(key = "tags") {
+                    Surface(
+                        shape = RoundedCornerShape(24.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(18.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            if (notice.qualifications.isNotEmpty()) {
+                                TagGroup("Qualifications", notice.qualifications, accent)
+                            }
+                            if (notice.departments.isNotEmpty()) {
+                                TagGroup("Departments", notice.departments, MaterialTheme.colorScheme.secondary)
+                            }
+                            if (notice.cadres.isNotEmpty()) {
+                                TagGroup("Cadres", notice.cadres, MaterialTheme.colorScheme.tertiary)
+                            }
+                        }
+                    }
+                }
+            }
+
+            notice.detailedSummary?.takeIf { it.isNotBlank() }?.let { details ->
+                item(key = "details") {
+                    Surface(
+                        shape = RoundedCornerShape(24.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(modifier = Modifier.padding(18.dp)) {
+                            Text(
+                                text = "Summary",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                text = details,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+
+            item(key = "ai_disclaimer") {
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.AutoAwesome,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = "AI-generated summary (${notice.aiModel ?: "fallback"}) — always verify exact dates, age limits, and eligibility in the official PDF. Suneha is not affiliated with JKSSB.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MetricBadge(
+    label: String,
+    value: String,
+    accent: androidx.compose.ui.graphics.Color,
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.background.copy(alpha = 0.45f),
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = value,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                color = accent,
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun TagGroup(
+    title: String,
+    tags: List<String>,
+    tint: androidx.compose.ui.graphics.Color,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            tags.forEach { tag ->
+                Surface(
+                    shape = CircleShape,
+                    color = tint.copy(alpha = 0.14f),
+                ) {
+                    Text(
+                        text = tag,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = tint,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    )
+                }
+            }
+        }
+    }
+}

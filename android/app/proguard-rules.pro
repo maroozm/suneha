@@ -1,0 +1,4 @@
+-keepattributes *Annotation*, Signature, InnerClasses, EnclosingMethod
+-keep class in.suneha.app.data.model.** { *; }
+-dontwarn okhttp3.**
+-dontwarn okio.**

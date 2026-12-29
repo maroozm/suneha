@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Minimalist bell + spark silhouette representing Suneha (message/alert) -->
+    <path
+        android:fillColor="#B7F34D"
+        android:pathData="M54,28c-11.05,0 -20,8.95 -20,20v14l-5,6v3h50v-3l-5,-6V48c0,-11.05 -8.95,-20 -20,-20zM48,74c0,3.31 2.69,6 6,6s6,-2.69 6,-6H48z" />
+    <path
+        android:fillColor="#11190B"
+        android:pathData="M54,39l2.6,6.4L63,48l-6.4,2.6L54,57l-2.6,-6.4L45,48l6.4,-2.6z" />
+</vector>
