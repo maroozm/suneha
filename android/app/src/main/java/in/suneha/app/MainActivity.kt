@@ -122,6 +122,12 @@ private enum class TopTab(val label: String) {
     SETTINGS("Settings"),
 }
 
+private data class ActivePdf(
+    val title: String,
+    val file: File,
+    val isScanned: Boolean = false,
+)
+
 @Composable
 private fun SunehaAppShell(
     vm: SunehaViewModel,
@@ -135,7 +141,7 @@ private fun SunehaAppShell(
 
     var currentTab by remember { mutableStateOf(TopTab.HOME) }
     var activeNoticeId by remember { mutableStateOf<String?>(null) }
-    var activePdf by remember { mutableStateOf<Pair<String, File>?>(null) }
+    var activePdf by remember { mutableStateOf<ActivePdf?>(null) }
 
     LaunchedEffect(pendingNoticeId) {
         if (pendingNoticeId != null) {
@@ -150,9 +156,10 @@ private fun SunehaAppShell(
     if (openPdf != null) {
         BackHandler { activePdf = null }
         PdfViewerScreen(
-            title = openPdf.first,
-            pdfFile = openPdf.second,
+            title = openPdf.title,
+            pdfFile = openPdf.file,
             onBack = { activePdf = null },
+            pdfIsScanned = openPdf.isScanned,
         )
         return
     }
@@ -177,7 +184,13 @@ private fun SunehaAppShell(
             onOpenCachedPdf = {
                 vm.downloadAndOpenPdf(
                     notice = openNotice,
-                    onReady = { file -> activePdf = Pair(openNotice.notificationTitle, file) },
+                    onReady = { file ->
+                        activePdf = ActivePdf(
+                            title = openNotice.notificationTitle,
+                            file = file,
+                            isScanned = openNotice.pdfIsScanned,
+                        )
+                    },
                     onError = { msg -> Toast.makeText(context, msg, Toast.LENGTH_LONG).show() },
                 )
             },
