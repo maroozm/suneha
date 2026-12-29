@@ -41,6 +41,7 @@ data class UserPreferences(
     val dynamicColor: Boolean = true,
     val amoledBlack: Boolean = true,
     val notificationsEnabled: Boolean = true,
+    val hasCompletedOnboarding: Boolean = false,
     val bookmarkedIds: Set<String> = emptySet(),
     val enabledAlertCategories: Set<String> = DEFAULT_ALERT_CATEGORIES,
     val lastSeenNoticeIds: Set<String> = emptySet(),
@@ -72,6 +73,7 @@ class SettingsStore(private val context: Context) {
         val DYNAMIC_COLOR = booleanPreferencesKey("dynamic_color")
         val AMOLED_BLACK = booleanPreferencesKey("amoled_black")
         val NOTIFICATIONS_ENABLED = booleanPreferencesKey("notifications_enabled")
+        val HAS_COMPLETED_ONBOARDING = booleanPreferencesKey("has_completed_onboarding")
         val BOOKMARKED_IDS = stringSetPreferencesKey("bookmarked_ids")
         val ALERT_CATEGORIES = stringSetPreferencesKey("alert_categories")
         val SEEN_NOTICE_IDS = stringSetPreferencesKey("seen_notice_ids")
@@ -96,6 +98,7 @@ class SettingsStore(private val context: Context) {
             dynamicColor = prefs[Keys.DYNAMIC_COLOR] ?: true,
             amoledBlack = prefs[Keys.AMOLED_BLACK] ?: true,
             notificationsEnabled = prefs[Keys.NOTIFICATIONS_ENABLED] ?: true,
+            hasCompletedOnboarding = prefs[Keys.HAS_COMPLETED_ONBOARDING] ?: false,
             bookmarkedIds = prefs[Keys.BOOKMARKED_IDS] ?: emptySet(),
             enabledAlertCategories = prefs[Keys.ALERT_CATEGORIES]
                 ?: UserPreferences.DEFAULT_ALERT_CATEGORIES,
@@ -119,6 +122,13 @@ class SettingsStore(private val context: Context) {
 
     suspend fun setNotificationsEnabled(enabled: Boolean) {
         context.dataStore.edit { it[Keys.NOTIFICATIONS_ENABLED] = enabled }
+    }
+
+    suspend fun completeOnboarding(notificationsEnabled: Boolean) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.HAS_COMPLETED_ONBOARDING] = true
+            prefs[Keys.NOTIFICATIONS_ENABLED] = notificationsEnabled
+        }
     }
 
     suspend fun toggleBookmark(noticeId: String) {

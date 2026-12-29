@@ -7,6 +7,7 @@
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
     "typecheck": "tsc --noEmit",
+    "test": "rm -rf .test-dist && tsc -p tsconfig.test.json && node -e \"import('node:fs').then(fs => fs.writeFileSync('.test-dist/package.json', JSON.stringify({type:'commonjs'})))\" && node --test test/*.test.mjs",
     "db:migrate:local": "wrangler d1 migrations apply suneha-db --local",
     "db:migrate:remote": "wrangler d1 migrations apply suneha-db --remote"
   },

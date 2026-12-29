@@ -23,6 +23,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -78,11 +79,16 @@ class SunehaViewModel(
     private var loadMoreSearchJob: Job? = null
     private var detailFetchJob: Job? = null
 
-    val preferences: StateFlow<UserPreferences> = settingsStore.preferences.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.Eagerly,
-        initialValue = UserPreferences(),
-    )
+    private val _preferencesLoaded = MutableStateFlow(false)
+    val preferencesLoaded: StateFlow<Boolean> = _preferencesLoaded.asStateFlow()
+
+    val preferences: StateFlow<UserPreferences> = settingsStore.preferences
+        .onEach { _preferencesLoaded.value = true }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.Eagerly,
+            initialValue = UserPreferences(),
+        )
 
     private val initialFilter: String = savedStateHandle[KEY_SELECTED_FILTER] ?: "all"
     private val initialQuery: String = savedStateHandle[KEY_SEARCH_QUERY] ?: ""
@@ -526,6 +532,18 @@ class SunehaViewModel(
     fun setNotificationsEnabled(enabled: Boolean) {
         viewModelScope.launch {
             settingsStore.setNotificationsEnabled(enabled)
+            val updated = settingsStore.preferences.first()
+            FcmTopicManager.syncSubscriptions(
+                context = getApplication(),
+                notificationsEnabled = updated.notificationsEnabled,
+                enabledCategories = updated.enabledAlertCategories,
+            )
+        }
+    }
+
+    fun completeOnboarding(notificationsEnabled: Boolean) {
+        viewModelScope.launch {
+            settingsStore.completeOnboarding(notificationsEnabled)
             val updated = settingsStore.preferences.first()
             FcmTopicManager.syncSubscriptions(
                 context = getApplication(),

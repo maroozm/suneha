@@ -24,6 +24,7 @@ build/
 node_modules/
 .wrangler/
 .mf/
+.test-dist/
 npm-debug.log*
 
 # Android (future)

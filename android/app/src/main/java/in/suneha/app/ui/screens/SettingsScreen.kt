@@ -47,7 +47,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -58,10 +62,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import `in`.suneha.app.BuildConfig
 import `in`.suneha.app.data.store.ThemeMode
 import `in`.suneha.app.data.store.UserPreferences
 import `in`.suneha.app.notifications.FcmTopicManager
+import `in`.suneha.app.notifications.hasNotificationPermission
+import `in`.suneha.app.notifications.openAppNotificationSettings
 import `in`.suneha.app.ui.SunehaUiState
 
 private val ALERT_CATEGORIES = listOf(
@@ -92,14 +101,39 @@ fun SettingsScreen(
     contentPadding: PaddingValues,
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var osNotificationsAllowed by remember {
+        mutableStateOf(hasNotificationPermission(context))
+    }
+
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                osNotificationsAllowed = hasNotificationPermission(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     val notifPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { granted ->
-        if (granted) {
-            onSetNotificationsEnabled(true)
+        val allowed = granted && hasNotificationPermission(context)
+        osNotificationsAllowed = allowed
+        onSetNotificationsEnabled(allowed)
+        if (allowed) {
             Toast.makeText(context, "Notifications enabled", Toast.LENGTH_SHORT).show()
+        } else {
+            Toast.makeText(
+                context,
+                "Permission denied — enable alerts in System Settings",
+                Toast.LENGTH_SHORT,
+            ).show()
         }
     }
+
+    val notificationsActive = prefs.notificationsEnabled && osNotificationsAllowed
 
     val topBarState = rememberTopAppBarState()
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(topBarState)
@@ -203,27 +237,42 @@ fun SettingsScreen(
                 SettingsCard(title = "Alerts & Categories", icon = Icons.Rounded.NotificationsActive) {
                     ToggleRow(
                         title = if (fcmActive) "Instant Push Alerts" else "Background Notice Alerts",
-                        subtitle = if (fcmActive) {
-                            "Real-time FCM topic alerts • 6h background fallback"
-                        } else {
-                            "Checks for new JKSSB updates every 30 min"
+                        subtitle = when {
+                            !osNotificationsAllowed -> "Disabled in Android system settings"
+                            fcmActive -> "Real-time FCM topic alerts • 6h background fallback"
+                            else -> "Checks for new JKSSB updates every 30 min"
                         },
-                        checked = prefs.notificationsEnabled,
+                        checked = notificationsActive,
                         onCheckedChange = { enable ->
-                            if (enable && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                                ContextCompat.checkSelfPermission(
-                                    context,
-                                    Manifest.permission.POST_NOTIFICATIONS,
-                                ) != PackageManager.PERMISSION_GRANTED
-                            ) {
-                                notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            if (enable && !osNotificationsAllowed) {
+                                val needsRuntimePrompt =
+                                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                        ContextCompat.checkSelfPermission(
+                                            context,
+                                            Manifest.permission.POST_NOTIFICATIONS,
+                                        ) != PackageManager.PERMISSION_GRANTED
+                                if (needsRuntimePrompt) {
+                                    notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                } else {
+                                    openAppNotificationSettings(context)
+                                }
                             } else {
                                 onSetNotificationsEnabled(enable)
                             }
                         },
                     )
 
-                    if (prefs.notificationsEnabled) {
+                    if (!osNotificationsAllowed) {
+                        Spacer(Modifier.height(6.dp))
+                        OutlinedButton(
+                            onClick = { openAppNotificationSettings(context) },
+                            shape = CircleShape,
+                        ) {
+                            Text("Open System Notification Settings")
+                        }
+                    }
+
+                    if (notificationsActive) {
                         ALERT_CATEGORIES.forEach { (key, label) ->
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
                             ToggleRow(
