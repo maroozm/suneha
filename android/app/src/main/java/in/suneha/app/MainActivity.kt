@@ -9,6 +9,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Home
@@ -29,6 +30,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import `in`.suneha.app.data.store.ThemeMode
@@ -150,20 +152,20 @@ private fun SunehaAppShell(
                 NavigationBarItem(
                     selected = currentTab == TopTab.HOME,
                     onClick = { currentTab = TopTab.HOME },
-                    icon = { Icon(Icons.Rounded.Home, contentDescription = "Home") },
-                    label = { Text(TopTab.HOME.label) },
+                    icon = { Icon(Icons.Rounded.Home, contentDescription = "Home", modifier = Modifier.size(21.dp)) },
+                    label = { Text(TopTab.HOME.label, style = MaterialTheme.typography.labelSmall) },
                 )
                 NavigationBarItem(
                     selected = currentTab == TopTab.DATES,
                     onClick = { currentTab = TopTab.DATES },
-                    icon = { Icon(Icons.Rounded.CalendarMonth, contentDescription = "Dates") },
-                    label = { Text(TopTab.DATES.label) },
+                    icon = { Icon(Icons.Rounded.CalendarMonth, contentDescription = "Dates", modifier = Modifier.size(21.dp)) },
+                    label = { Text(TopTab.DATES.label, style = MaterialTheme.typography.labelSmall) },
                 )
                 NavigationBarItem(
                     selected = currentTab == TopTab.SETTINGS,
                     onClick = { currentTab = TopTab.SETTINGS },
-                    icon = { Icon(Icons.Rounded.Settings, contentDescription = "Settings") },
-                    label = { Text(TopTab.SETTINGS.label) },
+                    icon = { Icon(Icons.Rounded.Settings, contentDescription = "Settings", modifier = Modifier.size(21.dp)) },
+                    label = { Text(TopTab.SETTINGS.label, style = MaterialTheme.typography.labelSmall) },
                 )
             }
         },

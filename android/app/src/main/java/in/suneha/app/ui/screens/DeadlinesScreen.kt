@@ -49,19 +49,19 @@ fun DeadlinesScreen(
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(
-            top = contentPadding.calculateTopPadding() + 12.dp,
-            bottom = contentPadding.calculateBottomPadding() + 24.dp,
+            top = contentPadding.calculateTopPadding() + 8.dp,
+            bottom = contentPadding.calculateBottomPadding() + 16.dp,
             start = 16.dp,
             end = 16.dp,
         ),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         item(key = "title") {
             Column {
                 Text(
                     text = "Exam Dates & Deadlines",
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.ExtraBold,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(
@@ -75,17 +75,17 @@ fun DeadlinesScreen(
         item(key = "sec_deadlines") {
             Text(
                 text = "OPEN APPLICATION WINDOWS (${activeDeadlines.size})",
-                style = MaterialTheme.typography.labelMedium,
+                style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.padding(top = 6.dp, start = 4.dp),
+                modifier = Modifier.padding(top = 4.dp, start = 4.dp),
             )
         }
 
         if (activeDeadlines.isEmpty()) {
             item(key = "no_deadlines") {
                 Surface(
-                    shape = RoundedCornerShape(24.dp),
+                    shape = RoundedCornerShape(18.dp),
                     color = MaterialTheme.colorScheme.surfaceContainer,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
@@ -93,7 +93,7 @@ fun DeadlinesScreen(
                         text = "No active application closing dates right now. Pull to refresh on Home.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(18.dp),
+                        modifier = Modifier.padding(14.dp),
                     )
                 }
             }
@@ -114,10 +114,10 @@ fun DeadlinesScreen(
             item(key = "sec_exams") {
                 Text(
                     text = "EXAM SCHEDULES, EXTENSIONS & DV (${examNotices.size})",
-                    style = MaterialTheme.typography.labelMedium,
+                    style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.tertiary,
-                    modifier = Modifier.padding(top = 12.dp, start = 4.dp),
+                    modifier = Modifier.padding(top = 8.dp, start = 4.dp),
                 )
             }
             items(examNotices, key = { "ex_${it.id}" }) { notice ->

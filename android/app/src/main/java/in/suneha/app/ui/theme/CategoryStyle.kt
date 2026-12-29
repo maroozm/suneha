@@ -1,12 +1,12 @@
 package `in`.suneha.app.ui.theme
 
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Assignment
+import androidx.compose.material.icons.automirrored.rounded.Assignment
+import androidx.compose.material.icons.automirrored.rounded.EventNote
+import androidx.compose.material.icons.automirrored.rounded.FactCheck
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Campaign
-import androidx.compose.material.icons.rounded.EventNote
-import androidx.compose.material.icons.rounded.FactCheck
 import androidx.compose.material.icons.rounded.Key
-import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.ui.graphics.Color
@@ -48,7 +48,7 @@ object CategoryVisuals {
     private val selection = CategoryVisual(
         label = "Selection List",
         shortLabel = "Selection",
-        icon = Icons.Rounded.FactCheck,
+        icon = Icons.AutoMirrored.Rounded.FactCheck,
         darkContainer = Color(0xFF20163A),
         darkAccent = Color(0xFFAE8CFF),
         darkOnAccent = Color(0xFF140633),
@@ -72,7 +72,7 @@ object CategoryVisuals {
     private val exam = CategoryVisual(
         label = "Exam Update",
         shortLabel = "Exam",
-        icon = Icons.Rounded.EventNote,
+        icon = Icons.AutoMirrored.Rounded.EventNote,
         darkContainer = Color(0xFF0E2338),
         darkAccent = Color(0xFF64B5F6),
         darkOnAccent = Color(0xFF001C33),
@@ -84,7 +84,7 @@ object CategoryVisuals {
     private val tealGeneral = CategoryVisual(
         label = "Notice",
         shortLabel = "Notice",
-        icon = Icons.Rounded.Assignment,
+        icon = Icons.AutoMirrored.Rounded.Assignment,
         darkContainer = Color(0xFF0C292A),
         darkAccent = Color(0xFF4DD0E1),
         darkOnAccent = Color(0xFF001E22),
@@ -114,7 +114,7 @@ object CategoryVisuals {
         "syllabus" -> tealGeneral.copy(
             label = "Syllabus",
             shortLabel = "Syllabus",
-            icon = Icons.Rounded.MenuBook,
+            icon = Icons.AutoMirrored.Rounded.MenuBook,
         )
         else -> tealGeneral
     }
