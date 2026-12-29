@@ -1,12 +1,13 @@
 import {
-  Env,
   NoticeDto,
   NoticeRow,
   SourceRow,
   SyncStatusPayload,
   UpsertNoticePayload,
   VALID_CATEGORIES,
+  WatcherStateRow,
 } from "./types";
+import { runHeadWatcher } from "./watcher";
 
 const CORS_HEADERS: Record<string, string> = {
   "Access-Control-Allow-Origin": "*",
@@ -126,18 +127,25 @@ export default {
 
     if (method === "GET" && path === "/v1/health") {
       const { results } = await env.DB.prepare(
-        `SELECT id, site_key, display_name, last_checked_at, last_changed_at, consecutive_failures
+        `SELECT id, site_key, display_name, last_checked_at, last_head_checked_at, last_changed_at, consecutive_failures
          FROM sources WHERE enabled = 1 ORDER BY id`
       ).all();
       const totalRow = await env.DB.prepare(
         `SELECT COUNT(*) AS count FROM notices`
       ).first<{ count: number }>();
+      const watcherRow = await env.DB.prepare(
+        `SELECT last_dispatched_at, last_dispatch_reason, last_dispatch_status, updated_at
+         FROM watcher_state WHERE key = 'scrape_workflow_dispatch'`
+      )
+        .first<Omit<WatcherStateRow, "key">>()
+        .catch(() => null);
 
       return jsonResponse(
         {
           status: "ok",
           total_notices: totalRow?.count ?? 0,
           sources: results,
+          watcher: watcherRow,
           timestamp: new Date().toISOString(),
         },
         200,
@@ -471,6 +479,7 @@ export default {
              SET last_checked_at = ?,
                  last_modified_header = COALESCE(?, last_modified_header),
                  last_etag = COALESCE(?, last_etag),
+                 last_content_length = COALESCE(?, last_content_length),
                  last_changed_at = CASE WHEN ? THEN ? ELSE last_changed_at END,
                  consecutive_failures = 0,
                  last_error = NULL
@@ -480,6 +489,7 @@ export default {
               now,
               payload.last_modified_header ?? null,
               payload.last_etag ?? null,
+              payload.last_content_length ?? null,
               changed ? 1 : 0,
               now,
               sourceId
@@ -508,5 +518,13 @@ export default {
     }
 
     return jsonResponse({ error: "Not found" }, 404, CORS_HEADERS);
+  },
+
+  async scheduled(
+    controller: ScheduledController,
+    env: Env,
+    ctx: ExecutionContext
+  ): Promise<void> {
+    ctx.waitUntil(runHeadWatcher(env, controller.cron));
   },
 } satisfies ExportedHandler<Env>;

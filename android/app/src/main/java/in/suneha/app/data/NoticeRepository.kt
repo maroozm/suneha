@@ -43,6 +43,10 @@ class NoticeRepository(
         resp.items
     }
 
+    suspend fun fetchNoticeById(noticeId: String): NoticeItem = withContext(Dispatchers.IO) {
+        api.fetchNoticeDetail(noticeId).item
+    }
+
     suspend fun loadCachedSources(): List<OfficialSource> = withContext(Dispatchers.IO) {
         if (!sourcesCacheFile.exists()) return@withContext emptyList()
         runCatching {

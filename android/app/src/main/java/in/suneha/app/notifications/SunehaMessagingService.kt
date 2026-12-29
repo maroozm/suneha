@@ -1,0 +1,85 @@
+package `in`.suneha.app.notifications
+
+import android.util.Log
+import com.google.firebase.messaging.FirebaseMessagingService
+import com.google.firebase.messaging.RemoteMessage
+import `in`.suneha.app.BuildConfig
+import `in`.suneha.app.data.store.SettingsStore
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+
+class SunehaMessagingService : FirebaseMessagingService() {
+
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    override fun onNewToken(token: String) {
+        super.onNewToken(token)
+        if (BuildConfig.DEBUG) {
+            Log.i(TAG, "FCM registration token: $token")
+        } else {
+            Log.i(TAG, "FCM registration token refreshed")
+        }
+
+        serviceScope.launch {
+            val prefs = SettingsStore(applicationContext).preferences.first()
+            FcmTopicManager.syncSubscriptions(
+                context = applicationContext,
+                notificationsEnabled = prefs.notificationsEnabled,
+                enabledCategories = prefs.enabledAlertCategories,
+            )
+        }
+    }
+
+    override fun onMessageReceived(message: RemoteMessage) {
+        super.onMessageReceived(message)
+
+        val data = message.data
+        val noticeId = data["notice_id"]?.trim().orEmpty()
+        val category = data["category"]?.trim()?.ifEmpty { "general" } ?: "general"
+        val channelId = data["channel_id"]?.trim()?.takeIf { it.isNotEmpty() }
+            ?: NotificationHelper.channelForCategory(category)
+        val groupKey = data["group_key"]?.trim()?.takeIf { it.isNotEmpty() }
+            ?: NotificationHelper.DEFAULT_GROUP_KEY
+        val title = data["title"]?.trim()?.takeIf { it.isNotEmpty() }
+            ?: message.notification?.title?.takeIf { it.isNotBlank() }
+            ?: "New JKSSB Update"
+        val body = data["body"]?.trim()?.takeIf { it.isNotEmpty() }
+            ?: message.notification?.body.orEmpty()
+
+        serviceScope.launch {
+            val store = SettingsStore(applicationContext)
+            val prefs = store.preferences.first()
+            if (!prefs.notificationsEnabled) {
+                Log.d(TAG, "Ignoring push for notice_id=$noticeId because alerts are disabled")
+                return@launch
+            }
+
+            NotificationHelper.createChannels(applicationContext)
+            NotificationHelper.showPushNotification(
+                context = applicationContext,
+                noticeId = noticeId,
+                title = title,
+                body = body,
+                channelId = channelId,
+                groupKey = groupKey,
+            )
+
+            if (noticeId.isNotEmpty()) {
+                store.markSeenNoticeIds(setOf(noticeId))
+            }
+        }
+    }
+
+    override fun onDestroy() {
+        serviceScope.cancel()
+        super.onDestroy()
+    }
+
+    companion object {
+        private const val TAG = "SunehaFCM"
+    }
+}

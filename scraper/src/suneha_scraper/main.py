@@ -5,6 +5,9 @@ import logging
 import sys
 import time
 from datetime import UTC, datetime
+from pathlib import Path
+
+import httpx
 
 from suneha_scraper.adapters import get_adapters
 from suneha_scraper.api_client import SunehaApiClient
@@ -150,6 +153,7 @@ def run_sync(
                             status="not_modified",
                             last_modified_header=page.last_modified,
                             last_etag=page.etag,
+                            last_content_length=page.content_length,
                         )
                         continue
 
@@ -255,6 +259,7 @@ def run_sync(
                         status="ok",
                         last_modified_header=page.last_modified,
                         last_etag=page.etag,
+                        last_content_length=page.content_length,
                         items_found=len(items),
                         items_new=items_new,
                         items_updated=items_updated,
@@ -282,6 +287,69 @@ def run_sync(
         api.close()
 
     return exit_code
+
+
+def run_test_push(
+    config: ScraperConfig,
+    service_account_path: str | None,
+    notice_id: str | None,
+    category: str | None,
+    title: str | None,
+    body: str | None,
+    topic: str | None,
+    token: str | None,
+) -> int:
+    sa_json = config.fcm_service_account_json
+    if service_account_path:
+        sa_json = Path(service_account_path).read_text(encoding="utf-8")
+    if not sa_json:
+        logger.error(
+            "FCM credentials missing: set FCM_SERVICE_ACCOUNT_JSON or pass --service-account."
+        )
+        return 1
+
+    resolved_id = notice_id
+    resolved_category = category or "advertisement"
+    resolved_title = title
+    resolved_body = body
+    official_url = ""
+
+    if not resolved_id or not resolved_title or not resolved_body:
+        api_base = (config.api_url or "https://suneha-api.syimtxoxo.workers.dev").rstrip("/")
+        try:
+            url = (
+                f"{api_base}/v1/notices/{resolved_id}"
+                if resolved_id
+                else f"{api_base}/v1/notices?limit=1"
+            )
+            resp = httpx.get(url, timeout=15.0)
+            resp.raise_for_status()
+            payload = resp.json()
+            item = payload.get("item") if resolved_id else (payload.get("items") or [None])[0]
+            if item:
+                resolved_id = resolved_id or item["id"]
+                resolved_category = category or item.get("category") or "advertisement"
+                resolved_title = resolved_title or f"[Test] {item['notification_title']}"
+                resolved_body = resolved_body or item["one_line_summary"]
+                official_url = item.get("official_url") or ""
+        except Exception as exc:
+            logger.warning("Could not fetch latest notice from %s: %s", api_base, exc)
+
+    resolved_id = resolved_id or "test-notice"
+    resolved_title = resolved_title or "[Test] Suneha FCM Push Active"
+    resolved_body = resolved_body or "Tap to verify deep-linking straight into Suneha DetailScreen."
+
+    notifier = FcmNotifier(sa_json)
+    ok = notifier.send_test_push(
+        notice_id=resolved_id,
+        title=resolved_title,
+        body=resolved_body,
+        category=resolved_category,
+        official_url=official_url,
+        topic=topic,
+        token=token,
+    )
+    return 0 if ok else 1
 
 
 def cli(argv: list[str] | None = None) -> None:
@@ -313,11 +381,41 @@ def cli(argv: list[str] | None = None) -> None:
     )
     p_sync.add_argument("--no-notify", action="store_true", help="Skip sending FCM notifications")
 
+    p_test = sub.add_parser(
+        "test-push", help="Send a real FCM verification push to a topic or device token"
+    )
+    p_test.add_argument(
+        "--service-account",
+        default=None,
+        help="Path to Firebase service account JSON (overrides FCM_SERVICE_ACCOUNT_JSON)",
+    )
+    p_test.add_argument(
+        "--notice-id", default=None, help="Notice ID for deep-link (defaults to latest)"
+    )
+    p_test.add_argument("--category", default=None, help="Category / Android channel override")
+    p_test.add_argument("--title", default=None, help="Notification title override")
+    p_test.add_argument("--body", default=None, help="Notification body override")
+    p_test.add_argument(
+        "--topic", default=None, help="Explicit FCM topic (default: site_jkssb_<category>)"
+    )
+    p_test.add_argument("--token", default=None, help="Send directly to a single device FCM token")
+
     args = parser.parse_args(argv)
     config = ScraperConfig.from_env()
 
     if args.command == "dry-run":
         code = run_dry_run(config, args.source, args.limit, args.download, args.summarize)
+    elif args.command == "test-push":
+        code = run_test_push(
+            config,
+            args.service_account,
+            args.notice_id,
+            args.category,
+            args.title,
+            args.body,
+            args.topic,
+            args.token,
+        )
     else:
         code = run_sync(config, args.source, args.seed, args.limit, args.force, not args.no_notify)
 

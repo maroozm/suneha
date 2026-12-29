@@ -1,9 +1,3 @@
-export interface Env {
-  DB: D1Database;
-  PDFS: R2Bucket;
-  INGEST_API_KEY: string;
-}
-
 export const VALID_CATEGORIES = [
   "advertisement",
   "selection_list",
@@ -27,11 +21,21 @@ export interface SourceRow {
   source_url: string;
   last_modified_header: string | null;
   last_etag: string | null;
+  last_content_length: number | null;
+  last_head_checked_at: string | null;
   last_checked_at: string | null;
   last_changed_at: string | null;
   consecutive_failures: number;
   last_error: string | null;
   enabled: number;
+}
+
+export interface WatcherStateRow {
+  key: string;
+  last_dispatched_at: string | null;
+  last_dispatch_reason: string | null;
+  last_dispatch_status: number | null;
+  updated_at: string;
 }
 
 export interface NoticeRow {
@@ -133,6 +137,7 @@ export interface SyncStatusPayload {
   status: "ok" | "not_modified" | "error";
   last_modified_header?: string | null;
   last_etag?: string | null;
+  last_content_length?: number | null;
   items_found?: number;
   items_new?: number;
   items_updated?: number;

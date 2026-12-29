@@ -5,6 +5,12 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
 }
 
+val hasGoogleServicesConfig = listOf(
+    "google-services.json",
+    "src/debug/google-services.json",
+    "src/release/google-services.json",
+).any { file(it).exists() }
+
 android {
     namespace = "in.suneha.app"
     compileSdk = 35
@@ -20,6 +26,11 @@ android {
             "String",
             "API_BASE_URL",
             "\"https://suneha-api.syimtxoxo.workers.dev\""
+        )
+        buildConfigField(
+            "boolean",
+            "FCM_CONFIGURED",
+            hasGoogleServicesConfig.toString()
         )
     }
 
@@ -80,4 +91,11 @@ dependencies {
     implementation(libs.okhttp)
     implementation(libs.androidx.datastore.preferences)
     implementation(libs.androidx.work.runtime.ktx)
+
+    implementation(platform(libs.firebase.bom))
+    implementation(libs.firebase.messaging)
+}
+
+if (hasGoogleServicesConfig) {
+    apply(plugin = "com.google.gms.google-services")
 }
