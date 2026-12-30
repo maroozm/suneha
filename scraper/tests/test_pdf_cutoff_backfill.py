@@ -105,5 +105,21 @@ def test_rich_metadata_only_fallback_summary() -> None:
     assert summary.total_posts == 3
     assert "Estates Department" in summary.departments
     assert any("UT Cadre" in c for c in summary.cadres)
-    assert not summary.notification_title.startswith("JKSSB: Notification regarding")
-    assert "official JKSSB PDF link" in summary.detailed_summary
+    assert not summary.notification_title.upper().startswith("JKSSB")
+    assert not summary.notification_title.startswith("Notification regarding")
+    assert len(summary.notification_title) <= 62
+    assert "Open the official JKSSB PDF link for full details." in summary.detailed_summary
+
+    jkpsc_notice = ScrapedNotice(
+        id="psc123",
+        site_key="jkpsc",
+        source_id="jkpsc_notices",
+        official_url="https://jkpsc.nic.in/pdf/assistant_prof_2026.pdf",
+        raw_title="Notice regarding Interview Schedule for Assistant Professor (Physics)",
+        hint_category="exam_update",
+        hint_date="2026-12-30",
+    )
+    psc_summary = build_fallback_summary(jkpsc_notice, pdf=None)
+    assert not psc_summary.notification_title.upper().startswith("JKPSC")
+    assert psc_summary.notification_title == "Interview Schedule for Assistant Professor (Physics)"
+    assert "Open the official JKPSC PDF link for full details." in psc_summary.detailed_summary

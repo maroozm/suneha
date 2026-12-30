@@ -11,10 +11,15 @@ from suneha_scraper.config import ScraperConfig
 from suneha_scraper.models import NoticeCategory, NoticeSummary, PdfInspection, ScrapedNotice
 from suneha_scraper.pdf_utils import inspect_pdf, trim_pdf_pages
 from suneha_scraper.summarizer import (
+    METADATA_BATCH_SYSTEM_PROMPT,
     PII_COVER_PAGE_LIMIT,
     PII_SENSITIVE_CATEGORIES,
+    SYSTEM_PROMPT,
+    BatchNoticeSummaryItem,
+    BatchNoticeSummaryResponse,
     GeminiSummarizer,
     rank_gemini_flash_models,
+    strip_leading_site_prefix,
 )
 
 
@@ -362,3 +367,71 @@ def test_event_date_roundtrips_through_summarizer_and_api_payload(
     payload = captured["json"]
     assert isinstance(payload, dict)
     assert payload["event_date"] == "2027-01-18"
+    assert payload["notification_title"] == "Exam Schedule: Junior Engineer"
+
+
+def test_strip_leading_site_prefix_and_prompt_rules(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert 'Do NOT start `notification_title` with the portal/board name' in SYSTEM_PROMPT
+    assert (
+        'Do NOT start `notification_title` with the portal/board name'
+        in METADATA_BATCH_SYSTEM_PROMPT
+    )
+
+    assert (
+        strip_leading_site_prefix("JKSSB: Advt 17/2026: 187 Constable Posts", "jkssb")
+        == "Advt 17/2026: 187 Constable Posts"
+    )
+    assert (
+        strip_leading_site_prefix("JKSSB - Final Selection List: JE Civil", "jkssb")
+        == "Final Selection List: JE Civil"
+    )
+    assert (
+        strip_leading_site_prefix("JKSSB Final Selection List: 292 JE Electrical", "jkssb")
+        == "Final Selection List: 292 JE Electrical"
+    )
+    assert (
+        strip_leading_site_prefix("jkpsc Combined Competitive Exam 2026", "jkpsc")
+        == "Combined Competitive Exam 2026"
+    )
+    # Preserve natural grammar sentences where site_key is the subject of a lowercase verb
+    assert (
+        strip_leading_site_prefix("JKSSB has postponed the OMR exam", "jkssb")
+        == "JKSSB has postponed the OMR exam"
+    )
+    assert (
+        strip_leading_site_prefix("JKSSB postponed the Constable exam", "jkssb")
+        == "JKSSB postponed the Constable exam"
+    )
+
+    # Also verify summarize_metadata_batch strips accidental portal prefixes
+    notice = _make_notice("selection_list")
+    batch_resp = BatchNoticeSummaryResponse(
+        items=[
+            BatchNoticeSummaryItem(
+                notice_id=notice.id,
+                category="selection_list",
+                issued_date="2026-12-28",
+                notification_title="JKSSB: Final Selection List: Stock Assistant",
+                one_line_summary="Final selection list issued.",
+                detailed_summary="Open the official portal PDF link for full details.",
+                highlights=["Final list"],
+            )
+        ]
+    )
+    fake_client = SimpleNamespace(
+        models=SimpleNamespace(
+            generate_content=MagicMock(
+                return_value=SimpleNamespace(text=batch_resp.model_dump_json())
+            ),
+            list=MagicMock(return_value=[_fake_model_entry("models/gemini-3.5-flash-lite")]),
+        ),
+        files=SimpleNamespace(upload=MagicMock(), delete=MagicMock()),
+    )
+    monkeypatch.setattr(
+        "suneha_scraper.summarizer.genai.Client", lambda api_key, **kwargs: fake_client
+    )
+    summarizer = GeminiSummarizer(api_key="test-key", call_delay_seconds=0.0)
+    results = summarizer.summarize_metadata_batch([notice])
+    summary, used_model = results[notice.id]
+    assert used_model == "gemini-3.5-flash-lite"
+    assert summary.notification_title == "Final Selection List: Stock Assistant"

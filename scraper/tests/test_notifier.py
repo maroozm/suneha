@@ -1,6 +1,12 @@
 from __future__ import annotations
 
-from suneha_scraper.notifier import build_fcm_message_payload
+import json
+from unittest.mock import MagicMock
+
+import pytest
+
+from suneha_scraper.models import NoticeSummary, ScrapedNotice
+from suneha_scraper.notifier import FcmNotifier, _build_push_title, build_fcm_message_payload
 
 
 def test_build_fcm_topic_payload_matches_android_contract() -> None:
@@ -51,3 +57,92 @@ def test_build_fcm_token_payload_targets_single_device() -> None:
     assert msg["android"]["notification"]["channel_id"] == "suneha_results"
     assert msg["data"]["channel_id"] == "suneha_results"
     assert msg["data"]["group_key"] == "suneha_jkssb_selection_list"
+
+
+def test_build_push_title_prefixes_portal_only_when_missing() -> None:
+    notice = ScrapedNotice(
+        id="n1",
+        site_key="jkssb",
+        source_id="jkssb_whatsnew",
+        official_url="https://jkssb.nic.in/Pdf/Advt_17_2026.pdf",
+        raw_title="Advt 17 of 2026",
+        hint_category="advertisement",
+        hint_date="2026-12-28",
+    )
+    clean_summary = NoticeSummary(
+        category="advertisement",
+        notification_title="Advt 17/2026: 187 Police Constable Posts",
+        one_line_summary="Apply online by 28 Feb 2027.",
+        detailed_summary="Details.",
+        highlights=["187 posts"],
+    )
+    assert _build_push_title(notice, clean_summary) == (
+        "JKSSB • Advt 17/2026: 187 Police Constable Posts"
+    )
+
+    prefixed_summary = clean_summary.model_copy(
+        update={"notification_title": "JKSSB Advt 17/2026: 187 Posts"}
+    )
+    assert _build_push_title(notice, prefixed_summary) == "JKSSB Advt 17/2026: 187 Posts"
+
+    sentence_summary = clean_summary.model_copy(
+        update={"notification_title": "jkssb has postponed the OMR examination"}
+    )
+    assert _build_push_title(notice, sentence_summary) == (
+        "jkssb has postponed the OMR examination"
+    )
+
+
+def test_send_notice_applies_portal_push_title_prefix(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake_sa = json.dumps(
+        {
+            "type": "service_account",
+            "project_id": "suneha-test",
+            "private_key_id": "key1",
+            "private_key": "-----BEGIN PRIVATE KEY-----\nMIIB\n-----END PRIVATE KEY-----\n",
+            "client_email": "fcm@suneha-test.iam.gserviceaccount.com",
+            "client_id": "123",
+            "token_uri": "https://oauth2.googleapis.com/token",
+        }
+    )
+    fake_creds = MagicMock(valid=True, expired=False, token="fake-oauth-token")
+    monkeypatch.setattr(
+        "suneha_scraper.notifier.service_account.Credentials.from_service_account_info",
+        lambda info, scopes: fake_creds,
+    )
+    captured: dict[str, object] = {}
+
+    def fake_post(url: str, json: dict[str, object], headers: dict[str, str], timeout: float):
+        captured["url"] = url
+        captured["json"] = json
+        resp = MagicMock()
+        resp.raise_for_status.return_value = None
+        return resp
+
+    monkeypatch.setattr("suneha_scraper.notifier.httpx.post", fake_post)
+
+    notifier = FcmNotifier(fake_sa)
+    notice = ScrapedNotice(
+        id="psc99",
+        site_key="jkpsc",
+        source_id="jkpsc_whatsnew",
+        official_url="https://jkpsc.nic.in/pdf/cce_2026.pdf",
+        raw_title="Combined Competitive Preliminary Examination 2026",
+        hint_category="advertisement",
+        hint_date="2026-12-30",
+    )
+    summary = NoticeSummary(
+        category="advertisement",
+        notification_title="Combined Competitive Prelim Exam 2026",
+        one_line_summary="Online applications invited for CCE 2026.",
+        detailed_summary="Details.",
+        highlights=["CCE 2026"],
+    )
+
+    assert notifier.send_notice(notice, summary) is True
+    sent = captured["json"]
+    assert isinstance(sent, dict)
+    msg = sent["message"]
+    assert msg["topic"] == "site_jkpsc_advertisement"
+    assert msg["notification"]["title"] == "JKPSC • Combined Competitive Prelim Exam 2026"
+    assert msg["data"]["title"] == "JKPSC • Combined Competitive Prelim Exam 2026"

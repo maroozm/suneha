@@ -8,6 +8,8 @@ import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -24,7 +26,9 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -34,18 +38,15 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Shield
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.MediumTopAppBar
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -56,22 +57,25 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import `in`.suneha.app.BuildConfig
+import `in`.suneha.app.data.model.OfficialSource
 import `in`.suneha.app.data.store.ThemeMode
 import `in`.suneha.app.data.store.UserPreferences
 import `in`.suneha.app.notifications.FcmTopicManager
 import `in`.suneha.app.notifications.hasNotificationPermission
 import `in`.suneha.app.notifications.openAppNotificationSettings
 import `in`.suneha.app.ui.SunehaUiState
+import `in`.suneha.app.ui.theme.SunehaDesign
+import java.util.Locale
 
 private val ALERT_CATEGORIES = listOf(
     "advertisement" to "New Advertisements",
@@ -87,7 +91,6 @@ private val ALERT_CATEGORIES = listOf(
     "general" to "General Notices",
 )
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
     uiState: SunehaUiState,
@@ -98,8 +101,10 @@ fun SettingsScreen(
     onSetNotificationsEnabled: (Boolean) -> Unit,
     onToggleAlertCategory: (String) -> Unit,
     onClearCache: () -> Unit,
-    contentPadding: PaddingValues,
+    contentPadding: PaddingValues = PaddingValues(0.dp),
+    bottomDockPadding: Dp = 0.dp,
 ) {
+    val colors = SunehaDesign.colors
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     var osNotificationsAllowed by remember {
@@ -135,45 +140,43 @@ fun SettingsScreen(
 
     val notificationsActive = prefs.notificationsEnabled && osNotificationsAllowed
 
-    val topBarState = rememberTopAppBarState()
-    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(topBarState)
-    val topBarInsets = TopAppBarDefaults.windowInsets
+    val topBarInsets = WindowInsets.statusBars
         .union(WindowInsets.displayCutout.only(WindowInsetsSides.Top))
+    val horizontalInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)
 
-    Scaffold(
+    Column(
         modifier = Modifier
             .fillMaxSize()
-            .nestedScroll(scrollBehavior.nestedScrollConnection),
-        containerColor = MaterialTheme.colorScheme.background,
-        contentWindowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal),
-        topBar = {
-            MediumTopAppBar(
-                title = {
-                    Text(
-                        text = "Settings",
-                        fontWeight = FontWeight.Bold,
-                    )
-                },
-                windowInsets = topBarInsets,
-                colors = TopAppBarDefaults.mediumTopAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background,
-                    scrolledContainerColor = MaterialTheme.colorScheme.background,
-                ),
-                scrollBehavior = scrollBehavior,
+            .background(colors.canvas)
+            .windowInsetsPadding(horizontalInsets),
+    ) {
+        // Top Header Bar
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .windowInsetsPadding(topBarInsets)
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "Settings",
+                style = MaterialTheme.typography.headlineMedium,
+                fontWeight = FontWeight.Bold,
+                color = colors.ink,
             )
-        },
-    ) { innerPadding ->
+        }
+
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
-                top = innerPadding.calculateTopPadding() + 6.dp,
-                bottom = contentPadding.calculateBottomPadding() + 24.dp,
+                top = 4.dp,
+                bottom = contentPadding.calculateBottomPadding() + bottomDockPadding + 24.dp,
                 start = 16.dp,
                 end = 16.dp,
             ),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            // BakaSU-style Expressive Appearance Card
+            // Appearance Card
             item(key = "appearance") {
                 SettingsCard(title = "Appearance", icon = Icons.Rounded.Palette) {
                     Row(
@@ -188,21 +191,14 @@ fun SettingsScreen(
                                     .clip(CircleShape)
                                     .clickable { onSetThemeMode(mode) },
                                 shape = CircleShape,
-                                color = if (selected) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.surfaceContainerHigh
-                                },
+                                color = if (selected) colors.selectedBg else colors.subtle,
+                                border = if (selected) null else BorderStroke(1.dp, colors.hairline),
                             ) {
                                 Text(
-                                    text = mode.name.lowercase().replaceFirstChar { it.uppercase() },
+                                    text = mode.name.lowercase(Locale.ROOT).replaceFirstChar { it.uppercase() },
                                     style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (selected) {
-                                        MaterialTheme.colorScheme.onPrimary
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurface
-                                    },
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = if (selected) colors.selectedInk else colors.ink,
                                     modifier = Modifier.padding(vertical = 9.dp),
                                     textAlign = TextAlign.Center,
                                 )
@@ -210,16 +206,16 @@ fun SettingsScreen(
                         }
                     }
 
-                    Spacer(Modifier.height(10.dp))
+                    Spacer(Modifier.height(12.dp))
 
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                         ToggleRow(
-                            title = "Material You Dynamic Color",
-                            subtitle = "Match app surfaces and accents to your wallpaper",
+                            title = "Material You Selection Accent",
+                            subtitle = "Color active tabs, pills & switches from your wallpaper",
                             checked = prefs.dynamicColor,
                             onCheckedChange = onSetDynamicColor,
                         )
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                        HorizontalDivider(color = colors.hairline)
                     }
 
                     ToggleRow(
@@ -240,7 +236,7 @@ fun SettingsScreen(
                         subtitle = when {
                             !osNotificationsAllowed -> "Disabled in Android system settings"
                             fcmActive -> "Real-time FCM topic alerts • 6h background fallback"
-                            else -> "Checks for new JKSSB updates every 30 min"
+                            else -> "Checks for new portal updates every 30 min"
                         },
                         checked = notificationsActive,
                         onCheckedChange = { enable ->
@@ -263,10 +259,15 @@ fun SettingsScreen(
                     )
 
                     if (!osNotificationsAllowed) {
-                        Spacer(Modifier.height(6.dp))
+                        Spacer(Modifier.height(8.dp))
                         OutlinedButton(
                             onClick = { openAppNotificationSettings(context) },
                             shape = CircleShape,
+                            border = BorderStroke(1.dp, colors.hairline),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = colors.subtle,
+                                contentColor = colors.ink,
+                            ),
                         ) {
                             Text("Open System Notification Settings")
                         }
@@ -274,7 +275,7 @@ fun SettingsScreen(
 
                     if (notificationsActive) {
                         ALERT_CATEGORIES.forEach { (key, label) ->
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                            HorizontalDivider(color = colors.hairline)
                             ToggleRow(
                                 title = label,
                                 subtitle = null,
@@ -288,12 +289,16 @@ fun SettingsScreen(
 
             // Offline PDF Cache Card
             item(key = "storage") {
-                val sizeMb = String.format(java.util.Locale.US, "%.2f MB", uiState.cacheStats.totalBytes / (1024.0 * 1024.0))
+                val sizeMb = String.format(
+                    Locale.US,
+                    "%.2f MB",
+                    uiState.cacheStats.totalBytes / (1024.0 * 1024.0),
+                )
                 SettingsCard(title = "Offline PDF Cache", icon = Icons.Rounded.DeleteOutline) {
                     Text(
                         text = "${uiState.cacheStats.pdfCount} cached PDF(s) • $sizeMb on device",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = colors.secondaryInk,
                     )
                     Spacer(Modifier.height(10.dp))
                     OutlinedButton(
@@ -303,6 +308,12 @@ fun SettingsScreen(
                         },
                         enabled = uiState.cacheStats.pdfCount > 0,
                         shape = CircleShape,
+                        border = BorderStroke(1.dp, colors.hairline),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = colors.subtle,
+                            contentColor = colors.ink,
+                            disabledContentColor = colors.mutedInk,
+                        ),
                     ) {
                         Text("Clear Cached PDFs")
                     }
@@ -316,25 +327,25 @@ fun SettingsScreen(
                         text = "Suneha is an independent community app and does NOT represent, nor is it affiliated with or endorsed by, JKSSB or any government entity.",
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.onSurface,
+                        color = colors.ink,
                     )
                     Spacer(Modifier.height(8.dp))
                     Text(
                         text = "All notices and PDFs are sourced from publicly available official government portals. Always verify dates and eligibility against the original official PDF.",
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = colors.secondaryInk,
                     )
 
                     Spacer(Modifier.height(12.dp))
                     val sources = uiState.sources.ifEmpty {
                         listOf(
-                            `in`.suneha.app.data.model.OfficialSource(
+                            OfficialSource(
                                 id = "jkssb_whatsnew",
                                 siteKey = "jkssb",
                                 displayName = "JKSSB — What's New",
                                 sourceUrl = "https://jkssb.nic.in/Whatsnew.html",
                             ),
-                            `in`.suneha.app.data.model.OfficialSource(
+                            OfficialSource(
                                 id = "jkssb_advertisements",
                                 siteKey = "jkssb",
                                 displayName = "JKSSB — Advertisements",
@@ -353,7 +364,7 @@ fun SettingsScreen(
                                         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(src.sourceUrl)))
                                     }
                                 }
-                                .padding(vertical = 8.dp),
+                                .padding(vertical = 8.dp, horizontal = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
@@ -361,17 +372,18 @@ fun SettingsScreen(
                                     text = src.displayName,
                                     style = MaterialTheme.typography.labelLarge,
                                     fontWeight = FontWeight.SemiBold,
+                                    color = colors.ink,
                                 )
                                 Text(
                                     text = src.sourceUrl,
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.primary,
+                                    color = colors.selectedBg,
                                 )
                             }
                             Icon(
                                 imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
                                 contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
+                                tint = colors.selectedBg,
                                 modifier = Modifier.size(18.dp),
                             )
                         }
@@ -381,7 +393,7 @@ fun SettingsScreen(
                     Text(
                         text = "Suneha v${BuildConfig.VERSION_NAME}",
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = colors.mutedInk,
                     )
                 }
             }
@@ -395,9 +407,11 @@ private fun SettingsCard(
     icon: ImageVector,
     content: @Composable () -> Unit,
 ) {
+    val colors = SunehaDesign.colors
     Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer,
+        shape = RoundedCornerShape(22.dp),
+        color = colors.elevated,
+        border = BorderStroke(1.dp, colors.hairline),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
@@ -408,13 +422,14 @@ private fun SettingsCard(
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
+                    tint = colors.selectedBg,
                     modifier = Modifier.size(20.dp),
                 )
                 Text(
                     text = title,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
+                    color = colors.ink,
                 )
             }
             Spacer(Modifier.height(10.dp))
@@ -430,27 +445,43 @@ private fun ToggleRow(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
 ) {
+    val colors = SunehaDesign.colors
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clickable { onCheckedChange(!checked) }
-            .padding(vertical = 5.dp),
+            .padding(vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(modifier = Modifier.weight(1f)) {
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .padding(end = 10.dp),
+        ) {
             Text(
                 text = title,
                 style = MaterialTheme.typography.bodyLarge,
                 fontWeight = FontWeight.Medium,
+                color = colors.ink,
             )
             if (subtitle != null) {
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = colors.secondaryInk,
                 )
             }
         }
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = colors.selectedInk,
+                checkedTrackColor = colors.selectedBg,
+                uncheckedThumbColor = colors.secondaryInk,
+                uncheckedTrackColor = colors.subtle,
+                uncheckedBorderColor = colors.hairline,
+            ),
+        )
     }
 }

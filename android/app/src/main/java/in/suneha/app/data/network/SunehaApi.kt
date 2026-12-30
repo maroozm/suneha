@@ -30,12 +30,14 @@ class SunehaApi(
     suspend fun fetchNotices(
         limit: Int = 50,
         offset: Int = 0,
+        site: String? = null,
         category: String? = null,
         query: String? = null,
     ): NoticesResponse = withContext(Dispatchers.IO) {
         val urlBuilder = "$baseUrl/v1/notices".toHttpUrl().newBuilder()
             .addQueryParameter("limit", limit.toString())
             .addQueryParameter("offset", offset.toString())
+        if (!site.isNullOrBlank()) urlBuilder.addQueryParameter("site", site)
         if (!category.isNullOrBlank()) urlBuilder.addQueryParameter("category", category)
         if (!query.isNullOrBlank()) urlBuilder.addQueryParameter("q", query)
 
