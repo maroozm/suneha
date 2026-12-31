@@ -13,7 +13,8 @@ export const DEFAULT_DISPATCH_LIMIT = "15";
 // require a real HTML row delta (>= 120 bytes) before treating homepage Content-Length alone as changed.
 export const DYNAMIC_CONTENT_LENGTH_MIN_DELTA = 120;
 export const JKPSC_LOOKAHEAD_STEPS = 4;
-const HEAD_TIMEOUT_MS = 10_000;
+// Allow >= 25s so dual-stack Cloudflare edge fetches can fall back from broken .nic.in IPv6 AAAA records to IPv4.
+const HEAD_TIMEOUT_MS = 25_000;
 const GITHUB_TIMEOUT_MS = 10_000;
 
 export interface HeadChangeEvaluation {
