@@ -45,6 +45,8 @@ data class UserPreferences(
     val bookmarkedIds: Set<String> = emptySet(),
     val enabledAlertCategories: Set<String> = DEFAULT_ALERT_CATEGORIES,
     val lastSeenNoticeIds: Set<String> = emptySet(),
+    val readNoticeIds: Set<String> = emptySet(),
+    val hasSeededReadIds: Boolean = false,
     val reminderTargets: Map<String, ReminderTarget> = emptyMap(),
     val firedReminderKeys: Set<String> = emptySet(),
 ) {
@@ -77,6 +79,8 @@ class SettingsStore(private val context: Context) {
         val BOOKMARKED_IDS = stringSetPreferencesKey("bookmarked_ids")
         val ALERT_CATEGORIES = stringSetPreferencesKey("alert_categories")
         val SEEN_NOTICE_IDS = stringSetPreferencesKey("seen_notice_ids")
+        val READ_NOTICE_IDS = stringSetPreferencesKey("read_notice_ids")
+        val HAS_SEEDED_READ_IDS = booleanPreferencesKey("has_seeded_read_ids")
         val REMINDER_TARGETS_JSON = stringPreferencesKey("reminder_targets_json")
         val FIRED_REMINDER_KEYS = stringSetPreferencesKey("fired_reminder_keys")
     }
@@ -103,6 +107,8 @@ class SettingsStore(private val context: Context) {
             enabledAlertCategories = prefs[Keys.ALERT_CATEGORIES]
                 ?: UserPreferences.DEFAULT_ALERT_CATEGORIES,
             lastSeenNoticeIds = prefs[Keys.SEEN_NOTICE_IDS] ?: emptySet(),
+            readNoticeIds = prefs[Keys.READ_NOTICE_IDS] ?: emptySet(),
+            hasSeededReadIds = prefs[Keys.HAS_SEEDED_READ_IDS] ?: false,
             reminderTargets = decodeReminderTargets(prefs[Keys.REMINDER_TARGETS_JSON]),
             firedReminderKeys = prefs[Keys.FIRED_REMINDER_KEYS] ?: emptySet(),
         )
@@ -157,6 +163,34 @@ class SettingsStore(private val context: Context) {
         context.dataStore.edit { prefs ->
             val current = prefs[Keys.SEEN_NOTICE_IDS] ?: emptySet()
             prefs[Keys.SEEN_NOTICE_IDS] = (current + ids).take(200).toSet()
+        }
+    }
+
+    suspend fun seedReadNoticeIdsIfNeeded(initialIds: Set<String>) {
+        context.dataStore.edit { prefs ->
+            if (prefs[Keys.HAS_SEEDED_READ_IDS] != true && initialIds.isNotEmpty()) {
+                prefs[Keys.HAS_SEEDED_READ_IDS] = true
+                prefs[Keys.READ_NOTICE_IDS] = initialIds.take(400).toSet()
+            }
+        }
+    }
+
+    suspend fun markNoticeRead(noticeId: String) {
+        val cleanId = noticeId.trim()
+        if (cleanId.isEmpty()) return
+        context.dataStore.edit { prefs ->
+            val current = prefs[Keys.READ_NOTICE_IDS] ?: emptySet()
+            prefs[Keys.READ_NOTICE_IDS] = (setOf(cleanId) + current).take(500).toSet()
+            prefs[Keys.HAS_SEEDED_READ_IDS] = true
+        }
+    }
+
+    suspend fun markAllNoticesRead(ids: Set<String>) {
+        val cleanIds = ids.asSequence().map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+        context.dataStore.edit { prefs ->
+            val current = prefs[Keys.READ_NOTICE_IDS] ?: emptySet()
+            prefs[Keys.READ_NOTICE_IDS] = (cleanIds + current).take(500).toSet()
+            prefs[Keys.HAS_SEEDED_READ_IDS] = true
         }
     }
 

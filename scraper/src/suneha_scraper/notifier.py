@@ -15,6 +15,15 @@ logger = logging.getLogger(__name__)
 FCM_SCOPE = "https://www.googleapis.com/auth/firebase.messaging"
 
 
+def _build_push_title(notice: ScrapedNotice, summary: NoticeSummary) -> str:
+    """Prefix clean notice titles with `<SITE_KEY> • ` for lock-screen push alerts."""
+    clean_title = summary.notification_title.strip()
+    clean_site = notice.site_key.strip()
+    if not clean_site or clean_title.lower().startswith(clean_site.lower()):
+        return clean_title
+    return f"{clean_site.upper()} • {clean_title}"
+
+
 def build_fcm_message_payload(
     *,
     notice_id: str,
@@ -107,7 +116,7 @@ class FcmNotifier:
             notice_id=notice.id,
             site_key=notice.site_key,
             category=summary.category,
-            title=summary.notification_title,
+            title=_build_push_title(notice, summary),
             body=summary.one_line_summary,
             advt_number=summary.advt_number,
             apply_end_date=summary.apply_end_date,

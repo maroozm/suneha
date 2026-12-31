@@ -61,7 +61,7 @@ Rules:
 1. Be strictly factual. NEVER invent dates, post counts, fees, or qualifications not stated in the document. If a field is not present, return null (or empty list).
 2. Read the PDF visually if scanned — fix obvious OCR artifacts (e.g., handwritten dates or mangled '@' in emails), while staying 100% faithful to the actual document.
 3. All dates (`issued_date`, `apply_start_date`, `apply_end_date`, `event_date`) MUST be in strict `YYYY-MM-DD` format or null. Use `event_date` only for a scheduled exam start date, Document Verification (DV) start date, or key event date (never copy `issued_date` or `apply_end_date` into it).
-4. Keep `notification_title` under 65 characters and immediately informative (e.g. "JKSSB Advt 17/2026: 187 Police Constable Posts" or "JKSSB Final Selection List: 292 JE Electrical").
+4. Keep `notification_title` under 65 characters and immediately informative. Do NOT start `notification_title` with the portal/board name (such as "JKSSB"), because the app displays the portal as a separate source tag badge (e.g. "Advt 17/2026: 187 Police Constable Posts" or "Final Selection List: 292 JE Electrical").
 5. Keep `one_line_summary` under 180 characters, packing the highest-value facts for a student's phone notification (posts, dept/qualification, key deadline or action).
 6. For `highlights`, provide 3 to 6 concise, scannable bullet strings.
 """
@@ -174,9 +174,9 @@ Rules:
 1. Be strictly factual based ONLY on each notice's raw title, filename, and hint date. NEVER invent apply dates, fees, or post counts not stated in the title. Leave unknown optional fields as null (or empty list).
 2. Return an item for EVERY `notice_id` passed in the batch, preserving exact `notice_id` strings.
 3. Keep `issued_date` (and `event_date` if an explicit exam/DV date is stated in the title) in strict `YYYY-MM-DD` format (use the provided `hint_date` for `issued_date` unless a clearly different issuance date is stated).
-4. Keep `notification_title` under 65 characters and immediately informative (e.g. "JKSSB Final Selection List: Electrician (Information Dept)" or "JKSSB Provisional Answer Key: Field Assistant").
+4. Keep `notification_title` under 65 characters and immediately informative. Do NOT start `notification_title` with the portal/board name (such as "JKSSB"), because the app displays the portal as a separate source tag badge (e.g. "Final Selection List: Electrician (Information Dept)" or "Provisional Answer Key: Field Assistant").
 5. Keep `one_line_summary` under 180 characters, packing the highest-value facts (action, post name, department/cadre, referenced advt number).
-6. Provide 2 to 4 concise factual `highlights` strings and a clean 1-3 sentence `detailed_summary` reminding students to open the official JKSSB PDF link for full details.
+6. Provide 2 to 4 concise factual `highlights` strings and a clean 1-3 sentence `detailed_summary` reminding students to open the official portal PDF link for full details.
 """
 
 
@@ -192,6 +192,54 @@ _LEADING_BOILERPLATE_RE = re.compile(
     r"^(?:notification|notice)\s+regarding\s+|^issuance\s+of\s+",
     re.IGNORECASE,
 )
+_LEADING_GRAMMAR_VERBS: frozenset[str] = frozenset(
+    {
+        "has",
+        "have",
+        "had",
+        "is",
+        "are",
+        "was",
+        "were",
+        "will",
+        "invites",
+        "notifies",
+        "announces",
+        "released",
+        "issued",
+        "postponed",
+        "extended",
+        "published",
+        "conducts",
+    }
+)
+
+
+def strip_leading_site_prefix(title: str, site_key: str) -> str:
+    """Strip accidental leading `<SITE_KEY>:` or `<SITE_KEY> ` prefix from a headline,
+    unless `<SITE_KEY> ` precedes a lowercase grammar verb (e.g. 'JKSSB has postponed...').
+    """
+    trimmed = title.strip()
+    clean_site = site_key.strip()
+    if not trimmed or not clean_site:
+        return trimmed
+
+    escaped = re.escape(clean_site)
+    delim_match = re.match(rf"^{escaped}\s*[:\-–—•|]\s*(.+)$", trimmed, re.IGNORECASE)
+    if delim_match:
+        rest = delim_match.group(1).strip()
+        if rest:
+            return rest[0].upper() + rest[1:]
+
+    space_match = re.match(rf"^{escaped}\s+(.+)$", trimmed, re.IGNORECASE)
+    if space_match:
+        rest = space_match.group(1).strip()
+        if rest:
+            first_word = rest.split(" ", 1)[0]
+            if not (first_word[0].islower() and first_word.lower() in _LEADING_GRAMMAR_VERBS):
+                return rest[0].upper() + rest[1:]
+
+    return trimmed
 _POST_COUNT_RE = re.compile(r"\bfor\s+(\d{1,5})\s+posts?\b", re.IGNORECASE)
 _DEPT_RE = re.compile(
     r"\b((?:Forest,\s+)?(?:[A-Z][A-Za-z&()/.-]*(?:\s+(?:&|and))?\s+){1,5}Department)\b",
@@ -238,15 +286,13 @@ def build_fallback_summary(
 
     prefix = notice.site_key.upper()
     concise_title = _LEADING_BOILERPLATE_RE.sub("", clean_title).strip()
+    concise_title = strip_leading_site_prefix(concise_title, notice.site_key)
     if concise_title:
         concise_title = concise_title[0].upper() + concise_title[1:]
     else:
         concise_title = clean_title
 
-    if len(concise_title) <= 56:
-        notif_title = f"{prefix}: {concise_title}"
-    else:
-        notif_title = f"{prefix}: {concise_title[:52].rstrip()}..."
+    notif_title = concise_title if len(concise_title) <= 62 else f"{concise_title[:59].rstrip()}..."
 
     one_liner = clean_title[:175] + ("..." if len(clean_title) > 175 else "")
     highlights = [f"Source: {prefix} official portal"]
@@ -264,7 +310,7 @@ def build_fallback_summary(
     footer = (
         "Open the cached PDF for full official details."
         if pdf is not None
-        else "Open the official JKSSB PDF link for full details."
+        else f"Open the official {prefix} PDF link for full details."
     )
 
     return NoticeSummary(
@@ -423,7 +469,10 @@ class GeminiSummarizer:
                         raise ValueError(f"Gemini model '{model_name}' returned an empty response")
 
                     summary = NoticeSummary.model_validate_json(response.text)
-                    summary.notification_title = summary.notification_title.strip()[:80]
+                    summary.notification_title = strip_leading_site_prefix(
+                        summary.notification_title,
+                        notice.site_key,
+                    )[:80]
                     summary.one_line_summary = summary.one_line_summary.strip()[:220]
                     if not summary.issued_date and notice.hint_date:
                         summary.issued_date = notice.hint_date
@@ -570,7 +619,10 @@ class GeminiSummarizer:
                         departments=item.departments,
                         qualifications=item.qualifications,
                         cadres=item.cadres,
-                        notification_title=item.notification_title.strip()[:80],
+                        notification_title=strip_leading_site_prefix(
+                            item.notification_title,
+                            src.site_key,
+                        )[:80],
                         one_line_summary=item.one_line_summary.strip()[:220],
                         detailed_summary=item.detailed_summary,
                         highlights=item.highlights,

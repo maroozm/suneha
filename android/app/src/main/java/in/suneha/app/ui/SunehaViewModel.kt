@@ -30,6 +30,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.File
+import java.util.Locale
 
 data class SunehaUiState(
     val notices: List<NoticeItem> = emptyList(),
@@ -38,8 +39,11 @@ data class SunehaUiState(
     val activeServerQuery: String = "",
     val sources: List<OfficialSource> = emptyList(),
     val selectedFilter: String = "all",
+    val selectedPortal: String? = null,
     val searchQuery: String = "",
     val isSearchOpen: Boolean = false,
+    val isArchiveOpen: Boolean = false,
+    val toastMessage: String? = null,
     val isLoading: Boolean = true,
     val isRefreshing: Boolean = false,
     val isLoadingMore: Boolean = false,
@@ -70,14 +74,21 @@ class SunehaViewModel(
     private val savedMutex = Mutex()
 
     private var feedOffset: Int = 0
+    private var globalHasMore: Boolean = false
+    private var globalTotalNotices: Int = 0
+    private val portalOffsets = mutableMapOf<String, Int>()
+    private val portalHasMore = mutableMapOf<String, Boolean>()
+    private val portalTotals = mutableMapOf<String, Int>()
     private var feedGeneration: Int = 0
     private var loadMoreJob: Job? = null
+    private var portalFetchJob: Job? = null
 
     private var searchOffset: Int = 0
     private var searchGeneration: Int = 0
     private var searchJob: Job? = null
     private var loadMoreSearchJob: Job? = null
     private var detailFetchJob: Job? = null
+    private var toastJob: Job? = null
 
     private val _preferencesLoaded = MutableStateFlow(false)
     val preferencesLoaded: StateFlow<Boolean> = _preferencesLoaded.asStateFlow()
@@ -91,15 +102,19 @@ class SunehaViewModel(
         )
 
     private val initialFilter: String = savedStateHandle[KEY_SELECTED_FILTER] ?: "all"
+    private val initialPortal: String? = normalizePortalKey(savedStateHandle[KEY_SELECTED_PORTAL])
     private val initialQuery: String = savedStateHandle[KEY_SEARCH_QUERY] ?: ""
     private val initialSearchOpen: Boolean =
         savedStateHandle[KEY_IS_SEARCH_OPEN] ?: initialQuery.isNotBlank()
+    private val initialArchiveOpen: Boolean = savedStateHandle[KEY_IS_ARCHIVE_OPEN] ?: false
 
     private val _uiState = MutableStateFlow(
         SunehaUiState(
             selectedFilter = initialFilter,
+            selectedPortal = initialPortal,
             searchQuery = initialQuery,
             isSearchOpen = initialSearchOpen,
+            isArchiveOpen = initialArchiveOpen,
         ),
     )
     val uiState: StateFlow<SunehaUiState> = _uiState.asStateFlow()
@@ -116,6 +131,9 @@ class SunehaViewModel(
             }
 
             val cached = repository.loadCachedNotices()
+            if (cached.isNotEmpty()) {
+                settingsStore.seedReadNoticeIdsIfNeeded(cached.map { it.id }.toSet())
+            }
             val savedFromDisk = repository.loadSavedNotices()
             val cachedSources = repository.loadCachedSources()
             val bookmarkedIds = initialPrefs.bookmarkedIds
@@ -155,6 +173,8 @@ class SunehaViewModel(
     fun refresh(showRefreshIndicator: Boolean = true) {
         loadMoreJob?.cancel()
         loadMoreJob = null
+        portalFetchJob?.cancel()
+        portalFetchJob = null
         feedGeneration++
         val generation = feedGeneration
 
@@ -171,11 +191,45 @@ class SunehaViewModel(
                 val page = repository.refreshNoticesPage(limit = NoticeRepository.PAGE_SIZE)
                 if (generation != feedGeneration) return@launch
 
-                val items = page.items.distinctBy { it.id }
-                feedOffset = page.pagination.offset + items.size
+                val globalItems = page.items.distinctBy { it.id }
+                feedOffset = page.pagination.offset + globalItems.size
+                globalHasMore = page.pagination.hasMore && globalItems.isNotEmpty()
+                globalTotalNotices = page.pagination.total
+                portalOffsets.clear()
+                portalHasMore.clear()
+                portalTotals.clear()
+
+                val activePortal = _uiState.value.selectedPortal
+                var items = globalItems
+                var effectiveHasMore = globalHasMore
+                var effectiveTotal = globalTotalNotices
+
+                if (activePortal != null) {
+                    val portalPage = runCatching {
+                        repository.fetchNoticesPage(
+                            limit = NoticeRepository.PAGE_SIZE,
+                            offset = 0,
+                            site = activePortal,
+                        )
+                    }.getOrNull()
+                    if (generation != feedGeneration) return@launch
+                    if (portalPage != null) {
+                        val portalItems = portalPage.items.distinctBy { it.id }
+                        portalOffsets[activePortal] = portalPage.pagination.offset + portalItems.size
+                        val pHasMore = portalPage.pagination.hasMore && portalItems.isNotEmpty()
+                        portalHasMore[activePortal] = pHasMore
+                        portalTotals[activePortal] = portalPage.pagination.total
+                        items = sortNoticesChronologically((globalItems + portalItems).distinctBy { it.id })
+                        effectiveHasMore = pHasMore
+                        effectiveTotal = portalPage.pagination.total
+                    }
+                }
 
                 val sources = runCatching { repository.refreshSources() }
                     .getOrDefault(_uiState.value.sources)
+                if (items.isNotEmpty()) {
+                    settingsStore.seedReadNoticeIdsIfNeeded(items.map { it.id }.toSet())
+                }
                 settingsStore.markSeenNoticeIds(items.map { it.id }.toSet())
 
                 val changedReminders = settingsStore.syncReminderTargets(items)
@@ -193,8 +247,8 @@ class SunehaViewModel(
                         notices = items,
                         savedNotices = updatedSaved,
                         sources = sources,
-                        hasMore = page.pagination.hasMore && items.isNotEmpty(),
-                        totalNotices = page.pagination.total,
+                        hasMore = effectiveHasMore,
+                        totalNotices = effectiveTotal,
                         cachedPdfIds = cachedIds,
                         cacheStats = stats,
                         isLoading = false,
@@ -239,7 +293,13 @@ class SunehaViewModel(
         }
 
         val generation = feedGeneration
-        val offsetToFetch = feedOffset
+        val activePortal = state.selectedPortal
+        val offsetToFetch = if (activePortal == null) {
+            feedOffset
+        } else {
+            portalOffsets[activePortal]
+                ?: state.notices.count { it.siteKey.equals(activePortal, ignoreCase = true) }
+        }
         _uiState.update { it.copy(isLoadingMore = true, loadMoreError = null) }
 
         loadMoreJob = viewModelScope.launch {
@@ -247,12 +307,26 @@ class SunehaViewModel(
                 val page = repository.fetchNoticesPage(
                     limit = NoticeRepository.PAGE_SIZE,
                     offset = offsetToFetch,
+                    site = activePortal,
                 )
-                if (generation != feedGeneration) return@launch
+                if (generation != feedGeneration || _uiState.value.selectedPortal != activePortal) {
+                    _uiState.update { it.copy(isLoadingMore = false) }
+                    return@launch
+                }
 
                 val fetched = page.items.distinctBy { it.id }
-                feedOffset = page.pagination.offset + fetched.size
-                val merged = (_uiState.value.notices + fetched).distinctBy { it.id }
+                val nextOffset = page.pagination.offset + fetched.size
+                val nextHasMore = page.pagination.hasMore && fetched.isNotEmpty()
+                if (activePortal == null) {
+                    feedOffset = nextOffset
+                    globalHasMore = nextHasMore
+                    globalTotalNotices = page.pagination.total
+                } else {
+                    portalOffsets[activePortal] = nextOffset
+                    portalHasMore[activePortal] = nextHasMore
+                    portalTotals[activePortal] = page.pagination.total
+                }
+                val merged = sortNoticesChronologically((_uiState.value.notices + fetched).distinctBy { it.id })
                 val bookmarkedIds = settingsStore.preferences.first().bookmarkedIds
                 val updatedSaved = syncSavedSnapshots(fetched, bookmarkedIds)
                 val newCachedPdfIds = repository.getCachedPdfIds(fetched)
@@ -261,7 +335,7 @@ class SunehaViewModel(
                     it.copy(
                         notices = merged,
                         savedNotices = updatedSaved,
-                        hasMore = page.pagination.hasMore && fetched.isNotEmpty(),
+                        hasMore = nextHasMore,
                         totalNotices = page.pagination.total,
                         cachedPdfIds = it.cachedPdfIds + newCachedPdfIds,
                         isLoadingMore = false,
@@ -294,6 +368,7 @@ class SunehaViewModel(
 
         val generation = searchGeneration
         val offsetToFetch = searchOffset
+        val activePortal = state.selectedPortal
         _uiState.update { it.copy(isLoadingMoreSearch = true) }
 
         loadMoreSearchJob = viewModelScope.launch {
@@ -301,6 +376,7 @@ class SunehaViewModel(
                 val page = repository.fetchNoticesPage(
                     limit = NoticeRepository.PAGE_SIZE,
                     offset = offsetToFetch,
+                    site = activePortal,
                     query = query,
                 )
                 if (generation != searchGeneration) return@launch
@@ -374,6 +450,7 @@ class SunehaViewModel(
                 val page = repository.fetchNoticesPage(
                     limit = NoticeRepository.PAGE_SIZE,
                     offset = 0,
+                    site = _uiState.value.selectedPortal,
                     query = trimmed,
                 )
                 if (generation != searchGeneration) return@launch
@@ -414,6 +491,143 @@ class SunehaViewModel(
                     }
                 }
             }
+        }
+    }
+
+    fun selectPortal(siteKey: String?) {
+        val normalized = normalizePortalKey(siteKey)
+        if (_uiState.value.selectedPortal == normalized) return
+        loadMoreJob?.cancel()
+        loadMoreJob = null
+        portalFetchJob?.cancel()
+        portalFetchJob = null
+
+        savedStateHandle[KEY_SELECTED_PORTAL] = normalized
+        _uiState.update { state ->
+            val nextHasMore = if (normalized == null) {
+                globalHasMore
+            } else {
+                portalHasMore[normalized] ?: true
+            }
+            val nextTotal = if (normalized == null) {
+                globalTotalNotices
+            } else {
+                portalTotals[normalized]
+                    ?: state.notices.count { it.siteKey.equals(normalized, ignoreCase = true) }
+            }
+            state.copy(
+                selectedPortal = normalized,
+                isLoadingMore = false,
+                loadMoreError = null,
+                hasMore = nextHasMore,
+                totalNotices = nextTotal,
+            )
+        }
+
+        if (normalized != null && normalized !in portalOffsets) {
+            val generation = feedGeneration
+            portalFetchJob = viewModelScope.launch {
+                val page = runCatching {
+                    repository.fetchNoticesPage(
+                        limit = NoticeRepository.PAGE_SIZE,
+                        offset = 0,
+                        site = normalized,
+                    )
+                }.getOrNull() ?: return@launch
+                if (generation != feedGeneration) return@launch
+
+                val fetched = page.items.distinctBy { it.id }
+                portalOffsets[normalized] = page.pagination.offset + fetched.size
+                val pHasMore = page.pagination.hasMore && fetched.isNotEmpty()
+                portalHasMore[normalized] = pHasMore
+                portalTotals[normalized] = page.pagination.total
+
+                val merged = sortNoticesChronologically((_uiState.value.notices + fetched).distinctBy { it.id })
+                val bookmarkedIds = settingsStore.preferences.first().bookmarkedIds
+                val updatedSaved = syncSavedSnapshots(fetched, bookmarkedIds)
+                val newCachedPdfIds = repository.getCachedPdfIds(fetched)
+
+                _uiState.update { current ->
+                    current.copy(
+                        notices = merged,
+                        savedNotices = updatedSaved,
+                        cachedPdfIds = current.cachedPdfIds + newCachedPdfIds,
+                        hasMore = if (current.selectedPortal == normalized) pHasMore else current.hasMore,
+                        totalNotices = if (current.selectedPortal == normalized) {
+                            page.pagination.total
+                        } else {
+                            current.totalNotices
+                        },
+                    )
+                }
+            }
+        }
+
+        if (_uiState.value.searchQuery.trim().isNotEmpty()) {
+            scheduleServerSearch(_uiState.value.searchQuery, immediate = true)
+        }
+    }
+
+    fun openArchive(initialFilter: String? = null) {
+        val prevFilter = _uiState.value.selectedFilter
+        savedStateHandle[KEY_IS_ARCHIVE_OPEN] = true
+        if (initialFilter != null) {
+            savedStateHandle[KEY_SELECTED_FILTER] = initialFilter
+        }
+        _uiState.update {
+            it.copy(
+                isArchiveOpen = true,
+                selectedFilter = initialFilter ?: it.selectedFilter,
+            )
+        }
+        if (initialFilter != null) {
+            val query = _uiState.value.searchQuery.trim()
+            if (initialFilter == "saved") {
+                searchJob?.cancel()
+                loadMoreSearchJob?.cancel()
+                _uiState.update {
+                    it.copy(isSearching = false, isLoadingMoreSearch = false, searchError = null)
+                }
+            } else if (prevFilter == "saved" && query.isNotEmpty()) {
+                scheduleServerSearch(query, immediate = true)
+            }
+        }
+    }
+
+    fun closeArchive() {
+        savedStateHandle[KEY_IS_ARCHIVE_OPEN] = false
+        val resetFilter = if (_uiState.value.selectedFilter == "open") "all" else _uiState.value.selectedFilter
+        savedStateHandle[KEY_SELECTED_FILTER] = resetFilter
+        _uiState.update {
+            it.copy(
+                isArchiveOpen = false,
+                selectedFilter = resetFilter,
+            )
+        }
+    }
+
+    fun markNoticeRead(noticeId: String) {
+        viewModelScope.launch {
+            settingsStore.markNoticeRead(noticeId)
+        }
+    }
+
+    fun markAllNoticesRead() {
+        val ids = (_uiState.value.notices + _uiState.value.savedNotices)
+            .map { it.id }
+            .toSet()
+        viewModelScope.launch {
+            settingsStore.markAllNoticesRead(ids)
+        }
+        showFloatingToast("All notices marked read")
+    }
+
+    fun showFloatingToast(message: String) {
+        toastJob?.cancel()
+        _uiState.update { it.copy(toastMessage = message) }
+        toastJob = viewModelScope.launch {
+            delay(1900L)
+            _uiState.update { it.copy(toastMessage = null) }
         }
     }
 
@@ -576,6 +790,7 @@ class SunehaViewModel(
     fun ensureNoticeLoaded(id: String) {
         viewModelScope.launch {
             settingsStore.markSeenNoticeIds(setOf(id))
+            settingsStore.markNoticeRead(id)
         }
         if (findNotice(id) != null) {
             _uiState.update { it.copy(detailLoadingId = null, detailError = null) }
@@ -735,9 +950,14 @@ class SunehaViewModel(
 
     companion object {
         private const val KEY_SELECTED_FILTER = "selected_filter"
+        private const val KEY_SELECTED_PORTAL = "selected_portal"
         private const val KEY_SEARCH_QUERY = "search_query"
         private const val KEY_IS_SEARCH_OPEN = "is_search_open"
+        private const val KEY_IS_ARCHIVE_OPEN = "is_archive_open"
         private const val SEARCH_DEBOUNCE_MS = 300L
         private const val MAX_BOOKMARK_BACKFILL = 20
+
+        private fun normalizePortalKey(siteKey: String?): String? =
+            siteKey?.trim()?.lowercase(Locale.ROOT)?.takeIf { it.isNotEmpty() && it != "all" }
     }
 }

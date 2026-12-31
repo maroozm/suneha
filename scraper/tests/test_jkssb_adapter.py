@@ -154,4 +154,5 @@ def test_fallback_summary_builds_valid_schema() -> None:
     assert summary.category == "advertisement"
     assert summary.advt_number == "17 of 2026"
     assert summary.issued_date == "2026-12-28"
-    assert len(summary.notification_title) <= 65
+    assert not summary.notification_title.upper().startswith("JKSSB")
+    assert len(summary.notification_title) <= 62

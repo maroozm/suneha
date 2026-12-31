@@ -67,12 +67,14 @@ class NoticeRepository(
     suspend fun fetchNoticesPage(
         limit: Int = PAGE_SIZE,
         offset: Int = 0,
+        site: String? = null,
         category: String? = null,
         query: String? = null,
     ): NoticesResponse = withContext(Dispatchers.IO) {
         val resp = api.fetchNotices(
             limit = limit.coerceIn(1, PAGE_SIZE),
             offset = offset.coerceAtLeast(0),
+            site = site,
             category = category,
             query = query,
         )

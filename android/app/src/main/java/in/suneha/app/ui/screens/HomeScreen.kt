@@ -1,9 +1,10 @@
 package `in`.suneha.app.ui.screens
 
-import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,79 +19,104 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.EventNote
-import androidx.compose.material.icons.automirrored.rounded.FactCheck
-import androidx.compose.material.icons.rounded.Bookmark
-import androidx.compose.material.icons.rounded.Campaign
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.GridView
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.MediumTopAppBar
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
-import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import `in`.suneha.app.R
 import `in`.suneha.app.data.model.NoticeItem
 import `in`.suneha.app.data.store.UserPreferences
 import `in`.suneha.app.ui.SunehaUiState
-import `in`.suneha.app.ui.components.FilterOption
-import `in`.suneha.app.ui.components.FilterPillRow
-import `in`.suneha.app.ui.components.QuickStatTile
-import `in`.suneha.app.ui.components.TintedNoticeCard
+import `in`.suneha.app.ui.components.ExpandableNoticeCard
+import `in`.suneha.app.ui.components.HeaderActionCapsule
+import `in`.suneha.app.ui.components.SkeletonNoticeRows
+import `in`.suneha.app.ui.components.SourceBadge
 import `in`.suneha.app.ui.theme.CategoryVisuals
+import `in`.suneha.app.ui.theme.SunehaDesign
 import `in`.suneha.app.ui.theme.daysUntilDate
+import `in`.suneha.app.ui.theme.deadlineCountdownText
+import `in`.suneha.app.ui.theme.eventCountdownText
 import `in`.suneha.app.ui.theme.formatDisplayDate
+import `in`.suneha.app.ui.theme.isFutureOrToday
+import java.util.Locale
 
-private val HOME_FILTERS = listOf(
-    FilterOption("all", "All", Icons.Rounded.GridView),
-    FilterOption("advertisement", "Advertisements", Icons.Rounded.Campaign),
-    FilterOption("selection", "Selection Lists", Icons.AutoMirrored.Rounded.FactCheck),
-    FilterOption("exam", "Exam Dates", Icons.AutoMirrored.Rounded.EventNote),
-    FilterOption("open", "Open Now", Icons.Rounded.Schedule),
-    FilterOption("saved", "Saved", Icons.Rounded.Bookmark),
+private val DASHBOARD_SEGMENTS = listOf(
+    "all" to "All",
+    "advertisement" to "Advt",
+    "selection" to "Results",
+    "exam" to "Exams",
 )
+
+private val ARCHIVE_SEGMENTS = listOf(
+    "all" to "All",
+    "advertisement" to "Advt",
+    "selection" to "Selection",
+    "exam" to "Exams",
+)
+
+private fun matchesCategorySegment(item: NoticeItem, segmentId: String): Boolean = when (segmentId) {
+    "all" -> true
+    "advertisement" -> item.category == "advertisement" || item.category == "date_extension"
+    "selection" -> item.category in setOf("selection_list", "waiting_list", "result")
+    "exam" -> item.category in setOf("exam_update", "admit_card", "answer_key", "dv_notice")
+    "open" -> {
+        val d = daysUntilDate(item.applyEndDate)
+        d != null && d >= 0L
+    }
+    else -> true
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -98,104 +124,190 @@ fun HomeScreen(
     uiState: SunehaUiState,
     prefs: UserPreferences,
     isDark: Boolean,
+    expandedNoticeId: String?,
+    onToggleExpand: (NoticeItem) -> Unit,
     onSelectFilter: (String) -> Unit,
+    onSelectPortal: (String?) -> Unit,
     onToggleSearch: () -> Unit,
     onSearchQueryChange: (String) -> Unit,
+    onOpenInbox: () -> Unit,
+    onOpenOpenForms: () -> Unit,
+    onOpenArchive: () -> Unit,
+    onCloseArchive: () -> Unit,
+    onJumpToDates: () -> Unit,
     onRefresh: () -> Unit,
-    onLoadMore: () -> Unit = {},
-    onOpenNotice: (NoticeItem) -> Unit,
-    contentPadding: PaddingValues,
+    onLoadMore: () -> Unit,
+    onOpenPdf: (NoticeItem) -> Unit,
+    onToggleBookmark: (NoticeItem) -> Unit,
+    onToggleReminder: (NoticeItem) -> Unit,
+    onOpenFullDetail: (NoticeItem) -> Unit,
+    onTagClick: (String) -> Unit,
+    bottomDockPadding: Dp,
     listState: LazyListState = rememberLazyListState(),
 ) {
-    val openNotices = remember(uiState.notices) {
-        uiState.notices.filter {
+    val colors = SunehaDesign.colors
+    val focusManager = LocalFocusManager.current
+    val searchFocusRequester = remember { FocusRequester() }
+
+    val unreadCount = remember(uiState.notices, prefs.readNoticeIds) {
+        uiState.notices.count { it.id !in prefs.readNoticeIds }
+    }
+
+    val availablePortals = remember(uiState.sources, uiState.notices) {
+        buildList {
+            add("jkssb")
+            uiState.sources.forEach { add(it.siteKey) }
+            uiState.notices.forEach { add(it.siteKey) }
+        }
+            .map { it.trim().lowercase(Locale.ROOT) }
+            .filter { it.isNotEmpty() }
+            .distinct()
+    }
+
+    val activePortal = uiState.selectedPortal?.trim()?.lowercase(Locale.ROOT)?.takeIf { it.isNotEmpty() }
+
+    val portalFilteredNotices = remember(uiState.notices, activePortal) {
+        if (activePortal == null) {
+            uiState.notices
+        } else {
+            uiState.notices.filter { it.siteKey.trim().lowercase(Locale.ROOT) == activePortal }
+        }
+    }
+
+    val openNotices = remember(portalFilteredNotices) {
+        portalFilteredNotices.filter {
             val days = daysUntilDate(it.applyEndDate)
-            days != null && days >= 0
+            days != null && days >= 0L
         }.sortedBy { it.applyEndDate }
     }
 
-    val nextClosingLabel = remember(openNotices) {
-        openNotices.firstOrNull()?.let { soonest ->
-            formatDisplayDate(soonest.applyEndDate, short = true)?.let { "Next $it" }
-        }
+    val soonestOpen = openNotices.firstOrNull()
+    val totalOpenPosts = remember(openNotices) {
+        openNotices.sumOf { it.totalPosts ?: 0 }
     }
 
+    val upcomingExamNotices = remember(portalFilteredNotices) {
+        portalFilteredNotices.filter {
+            val days = daysUntilDate(it.eventDate)
+            days != null && days >= 0L
+        }.sortedBy { it.eventDate }
+    }
+
+    val nextExam = remember(upcomingExamNotices, portalFilteredNotices) {
+        upcomingExamNotices.firstOrNull()
+            ?: portalFilteredNotices.firstOrNull {
+                it.category in setOf("exam_update", "admit_card", "dv_notice")
+            }
+    }
+
+    val actionRequiredItems = remember(openNotices, upcomingExamNotices) {
+        (openNotices + upcomingExamNotices)
+            .distinctBy { it.id }
+            .sortedBy { item ->
+                val dlDays = daysUntilDate(item.applyEndDate)?.takeIf { it >= 0L }
+                val evDays = daysUntilDate(item.eventDate)?.takeIf { it >= 0L }
+                minOf(dlDays ?: Long.MAX_VALUE, evDays ?: Long.MAX_VALUE)
+            }
+    }
+
+    val isOpenFormsView = uiState.isArchiveOpen && uiState.selectedFilter == "open"
+    val activeSegment = if (uiState.selectedFilter in setOf("all", "advertisement", "selection", "exam")) {
+        uiState.selectedFilter
+    } else {
+        "all"
+    }
+
+    val dashboardLatestNotices = remember(portalFilteredNotices, activeSegment) {
+        portalFilteredNotices
+            .filter { matchesCategorySegment(it, activeSegment) }
+            .take(8)
+    }
+
+    val inArchiveOrSearch = uiState.isArchiveOpen || uiState.isSearchOpen
     val trimmedQuery = uiState.searchQuery.trim()
-    val isSearchMode = uiState.selectedFilter != "saved" && trimmedQuery.isNotEmpty()
+    val isSearchMode = trimmedQuery.isNotEmpty()
+    val showArchiveOrSearchResults = uiState.isArchiveOpen || isSearchMode
 
-    val savedDisplayList = remember(uiState.savedNotices, uiState.notices, prefs.bookmarkedIds) {
-        val freshById = uiState.notices.associateBy { it.id }
-        val byId = LinkedHashMap<String, NoticeItem>()
-        uiState.savedNotices.forEach { item ->
-            if (item.id in prefs.bookmarkedIds) {
-                byId[item.id] = freshById[item.id] ?: item
-            }
-        }
-        uiState.notices.forEach { item ->
-            if (item.id in prefs.bookmarkedIds && item.id !in byId) {
-                byId[item.id] = item
-            }
-        }
-        byId.values.toList()
-    }
-
-    val filtered = remember(
+    val archiveOrSearchList = remember(
         uiState.notices,
-        savedDisplayList,
+        uiState.savedNotices,
         uiState.searchResults,
         uiState.activeServerQuery,
-        uiState.selectedFilter,
+        uiState.isArchiveOpen,
+        isOpenFormsView,
+        activePortal,
+        activeSegment,
         trimmedQuery,
     ) {
-        val q = trimmedQuery.lowercase()
+        val q = trimmedQuery.lowercase(Locale.ROOT)
         fun matchesQuery(item: NoticeItem): Boolean {
             if (q.isEmpty()) return true
-            return item.notificationTitle.lowercase().contains(q) ||
-                item.oneLineSummary.lowercase().contains(q) ||
-                item.rawTitle.lowercase().contains(q) ||
-                (item.advtNumber?.lowercase()?.contains(q) == true) ||
-                item.departments.any { it.lowercase().contains(q) } ||
-                item.qualifications.any { it.lowercase().contains(q) } ||
-                item.cadres.any { it.lowercase().contains(q) }
+            return item.notificationTitle.lowercase(Locale.ROOT).contains(q) ||
+                item.displayTitle.lowercase(Locale.ROOT).contains(q) ||
+                item.oneLineSummary.lowercase(Locale.ROOT).contains(q) ||
+                item.rawTitle.lowercase(Locale.ROOT).contains(q) ||
+                item.siteKey.lowercase(Locale.ROOT).contains(q) ||
+                (item.advtNumber?.lowercase(Locale.ROOT)?.contains(q) == true) ||
+                item.departments.any { it.lowercase(Locale.ROOT).contains(q) } ||
+                item.qualifications.any { it.lowercase(Locale.ROOT).contains(q) } ||
+                item.cadres.any { it.lowercase(Locale.ROOT).contains(q) }
         }
 
-        val sourceList = when {
-            uiState.selectedFilter == "saved" -> savedDisplayList.filter(::matchesQuery)
-            q.isNotEmpty() -> {
-                val localMatches = (uiState.notices + savedDisplayList)
-                    .distinctBy { it.id }
-                    .filter(::matchesQuery)
-                val serverMatches = if (uiState.activeServerQuery.equals(trimmedQuery, ignoreCase = true)) {
-                    uiState.searchResults
-                } else {
-                    emptyList()
-                }
-                (serverMatches + localMatches)
-                    .distinctBy { it.id }
-                    .sortedWith(
-                        compareByDescending<NoticeItem> { it.issuedDate ?: it.discoveredAt.take(10) }
-                            .thenByDescending { it.discoveredAt },
-                    )
+        val baseList = if (q.isNotEmpty()) {
+            val localMatches = (uiState.notices + uiState.savedNotices)
+                .distinctBy { it.id }
+                .filter(::matchesQuery)
+            val serverMatches = if (uiState.activeServerQuery.equals(trimmedQuery, ignoreCase = true)) {
+                uiState.searchResults
+            } else {
+                emptyList()
             }
-            else -> uiState.notices
+            (serverMatches + localMatches)
+                .distinctBy { it.id }
+                .sortedWith(
+                    compareByDescending<NoticeItem> { it.issuedDate ?: it.discoveredAt.take(10) }
+                        .thenByDescending { it.discoveredAt },
+                )
+        } else {
+            uiState.notices
         }
 
-        sourceList.filter { item ->
-            when (uiState.selectedFilter) {
-                "all", "saved" -> true
-                "advertisement" -> item.category == "advertisement" || item.category == "date_extension"
-                "selection" -> item.category in setOf("selection_list", "waiting_list", "result")
-                "exam" -> item.category in setOf("exam_update", "admit_card", "answer_key", "dv_notice")
-                "open" -> {
-                    val d = daysUntilDate(item.applyEndDate)
-                    d != null && d >= 0
-                }
+        val filteredList = baseList.filter { item ->
+            val portalOk = activePortal == null || item.siteKey.trim().lowercase(Locale.ROOT) == activePortal
+            val categoryOk = when {
+                isOpenFormsView -> matchesCategorySegment(item, "open")
+                uiState.isArchiveOpen -> matchesCategorySegment(item, activeSegment)
                 else -> true
             }
+            portalOk && categoryOk
+        }
+
+        if (isOpenFormsView) {
+            filteredList.sortedBy { it.applyEndDate ?: "9999-99-99" }
+        } else {
+            filteredList
         }
     }
 
-    // Only reset scroll position for new tag-chip filter taps, not rotations or Back returns.
+    val archiveListState = rememberLazyListState()
+    val activeListState = if (showArchiveOrSearchResults) archiveListState else listState
+
+    var prevArchiveOpen by rememberSaveable { mutableStateOf(uiState.isArchiveOpen) }
+    LaunchedEffect(uiState.isArchiveOpen) {
+        if (uiState.isArchiveOpen && !prevArchiveOpen) {
+            archiveListState.scrollToItem(0)
+        }
+        prevArchiveOpen = uiState.isArchiveOpen
+    }
+
+    var prevSearchOpen by remember { mutableStateOf(uiState.isSearchOpen) }
+    LaunchedEffect(uiState.isSearchOpen) {
+        if (uiState.isSearchOpen && !prevSearchOpen && !uiState.isArchiveOpen) {
+            runCatching { searchFocusRequester.requestFocus() }
+        }
+        prevSearchOpen = uiState.isSearchOpen
+    }
+
     var lastHandledTagEvent by rememberSaveable { mutableIntStateOf(0) }
     LaunchedEffect(uiState.tagFilterEventId) {
         if (uiState.tagFilterEventId > lastHandledTagEvent) {
@@ -206,241 +318,247 @@ fun HomeScreen(
         }
     }
 
-    val canPaginate = if (isSearchMode) {
+    val canPaginate = showArchiveOrSearchResults && !isOpenFormsView && if (isSearchMode) {
         uiState.searchHasMore && !uiState.isSearching && !uiState.isLoadingMoreSearch && uiState.searchError == null
     } else {
-        uiState.selectedFilter != "saved" && uiState.hasMore && !uiState.isLoading && !uiState.isRefreshing && !uiState.isLoadingMore
+        uiState.hasMore && !uiState.isLoading && !uiState.isRefreshing && !uiState.isLoadingMore
     }
-    val isPaginatingNow = if (isSearchMode) uiState.isLoadingMoreSearch else uiState.isLoadingMore
+    val isPaginatingNow = showArchiveOrSearchResults && if (isSearchMode) {
+        uiState.isLoadingMoreSearch
+    } else {
+        uiState.isLoadingMore
+    }
     val loadMoreError = if (isSearchMode) null else uiState.loadMoreError
 
-    val lastVisibleIndex by remember(listState) {
-        derivedStateOf { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }
+    val lastVisibleIndex by remember(activeListState) {
+        derivedStateOf { activeListState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }
     }
-    val totalListItems by remember(listState) {
-        derivedStateOf { listState.layoutInfo.totalItemsCount }
+    val totalListItems by remember(activeListState) {
+        derivedStateOf { activeListState.layoutInfo.totalItemsCount }
     }
-    val hasScrolled by remember(listState) {
-        derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0 }
-    }
-    val autoLoadAllowed = uiState.selectedFilter == "all" || isSearchMode || hasScrolled
 
-    LaunchedEffect(lastVisibleIndex, totalListItems, canPaginate, loadMoreError, autoLoadAllowed, filtered.size) {
-        if (canPaginate && loadMoreError == null && autoLoadAllowed &&
-            filtered.isNotEmpty() && totalListItems > 0 && lastVisibleIndex >= totalListItems - 5
+    LaunchedEffect(
+        showArchiveOrSearchResults,
+        lastVisibleIndex,
+        totalListItems,
+        canPaginate,
+        loadMoreError,
+        archiveOrSearchList.size,
+    ) {
+        if (showArchiveOrSearchResults &&
+            canPaginate &&
+            loadMoreError == null &&
+            archiveOrSearchList.isNotEmpty() &&
+            totalListItems > 0 &&
+            lastVisibleIndex >= totalListItems - 5
         ) {
             onLoadMore()
         }
     }
 
-    val limeAccent = CategoryVisuals.forCategory("advertisement").accent(isDark)
-    val violetAccent = CategoryVisuals.forCategory("selection_list").accent(isDark)
-
-    val topBarState = rememberTopAppBarState()
-    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(topBarState)
-    val topBarInsets = TopAppBarDefaults.windowInsets
+    val topBarInsets = WindowInsets.statusBars
         .union(WindowInsets.displayCutout.only(WindowInsetsSides.Top))
+    val horizontalInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)
+    val archiveTotal = maxOf(uiState.totalNotices, uiState.notices.size)
 
-    Scaffold(
+    Column(
         modifier = Modifier
             .fillMaxSize()
-            .nestedScroll(scrollBehavior.nestedScrollConnection),
-        containerColor = MaterialTheme.colorScheme.background,
-        contentWindowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal),
-        topBar = {
-            MediumTopAppBar(
-                title = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            modifier = Modifier
-                                .size(36.dp)
-                                .clip(RoundedCornerShape(11.dp))
-                                .background(
-                                    Brush.verticalGradient(
-                                        colors = listOf(
-                                            Color(0xFF02010E),
-                                            Color(0xFF101186),
-                                            Color(0xFF2232FA),
-                                        ),
-                                    ),
-                                ),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Image(
-                                painter = painterResource(id = R.drawable.ic_launcher_foreground),
-                                contentDescription = "Suneha Kangri icon",
-                                modifier = Modifier.size(32.dp),
+            .background(colors.canvas)
+            .windowInsetsPadding(horizontalInsets),
+    ) {
+        // Top Header Bar
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .windowInsetsPadding(topBarInsets)
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.weight(1f),
+            ) {
+                if (uiState.isArchiveOpen) {
+                    Surface(
+                        shape = CircleShape,
+                        color = colors.elevated,
+                        border = BorderStroke(1.dp, colors.hairline),
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .clickable(onClick = onCloseArchive),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                contentDescription = "Close archive",
+                                tint = colors.ink,
+                                modifier = Modifier.size(19.dp),
                             )
                         }
-                        Spacer(Modifier.width(12.dp))
-                        Text(
-                            text = "Suneha",
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onBackground,
-                        )
                     }
-                },
-                actions = {
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        text = if (isOpenFormsView) "Open Forms" else "Archive",
+                        style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = colors.ink,
+                        maxLines = 1,
+                    )
+                } else {
                     Box(
                         modifier = Modifier
-                            .size(40.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.surfaceContainer)
-                            .clickable(onClick = onToggleSearch),
+                            .size(34.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(
+                                Brush.verticalGradient(
+                                    colors = listOf(
+                                        Color(0xFF02010E),
+                                        Color(0xFF101186),
+                                        Color(0xFF2232FA),
+                                    ),
+                                ),
+                            ),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Icon(
-                            imageVector = if (uiState.isSearchOpen) Icons.Rounded.Close else Icons.Rounded.Search,
-                            contentDescription = "Search notices",
-                            tint = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(20.dp),
+                        Image(
+                            painter = painterResource(id = R.drawable.ic_launcher_foreground),
+                            contentDescription = "Suneha Kangri icon",
+                            modifier = Modifier.size(30.dp),
                         )
                     }
-                    Spacer(Modifier.width(8.dp))
-                    Box(
-                        modifier = Modifier
-                            .padding(end = 12.dp)
-                            .size(40.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.surfaceContainer)
-                            .clickable(onClick = onRefresh),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Refresh,
-                            contentDescription = "Refresh feed",
-                            tint = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
-                },
-                windowInsets = topBarInsets,
-                colors = TopAppBarDefaults.mediumTopAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background,
-                    scrolledContainerColor = MaterialTheme.colorScheme.background,
-                ),
-                scrollBehavior = scrollBehavior,
-            )
-        },
-    ) { innerPadding ->
-        // Hold off attaching listState to a tiny loading list so saved scroll position isn't clamped.
-        if (uiState.isLoading && uiState.notices.isEmpty() && uiState.selectedFilter != "saved") {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding)
-                    .padding(bottom = contentPadding.calculateBottomPadding()),
-                contentAlignment = Alignment.Center,
-            ) {
-                CircularProgressIndicator()
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        text = "Suneha",
+                        style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = colors.ink,
+                        maxLines = 1,
+                    )
+                }
             }
-            return@Scaffold
+
+            Spacer(Modifier.width(8.dp))
+
+            HeaderActionCapsule(
+                isSearchActive = uiState.isSearchOpen,
+                unreadCount = unreadCount,
+                onToggleSearch = onToggleSearch,
+                onOpenInbox = onOpenInbox,
+            )
         }
 
         PullToRefreshBox(
             isRefreshing = uiState.isRefreshing,
             onRefresh = onRefresh,
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding),
+            modifier = Modifier.fillMaxSize(),
         ) {
             LazyColumn(
-                state = listState,
+                state = activeListState,
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(
-                    top = 6.dp,
-                    bottom = contentPadding.calculateBottomPadding() + 20.dp,
+                    top = 4.dp,
+                    bottom = bottomDockPadding + 20.dp,
                 ),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                if (uiState.isSearchOpen) {
-                    item(key = "search_box") {
-                        AnimatedVisibility(visible = uiState.isSearchOpen) {
-                            Column(
+                // Universal Search & Archive Header Controls
+                if (inArchiveOrSearch) {
+                    item(key = "search_and_portals") {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            PillSearchBar(
+                                value = uiState.searchQuery,
+                                onValueChange = onSearchQueryChange,
+                                placeholder = "Search notices, posts, advt, qualification…",
+                                focusRequester = searchFocusRequester,
+                                onSearchAction = { focusManager.clearFocus() },
+                            )
+
+                            // Portal filter chips
+                            Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 16.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                OutlinedTextField(
-                                    value = uiState.searchQuery,
-                                    onValueChange = onSearchQueryChange,
-                                    textStyle = MaterialTheme.typography.bodyMedium,
-                                    placeholder = {
-                                        Text(
-                                            "Search posts, advt no., qualification...",
-                                            style = MaterialTheme.typography.bodyMedium,
-                                        )
-                                    },
-                                    singleLine = true,
-                                    shape = RoundedCornerShape(20.dp),
-                                    leadingIcon = {
-                                        Icon(
-                                            Icons.Rounded.Search,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(20.dp),
-                                        )
-                                    },
-                                    trailingIcon = {
-                                        if (uiState.searchQuery.isNotEmpty()) {
-                                            IconButton(onClick = { onSearchQueryChange("") }) {
-                                                Icon(
-                                                    Icons.Rounded.Close,
-                                                    contentDescription = "Clear",
-                                                    modifier = Modifier.size(18.dp),
-                                                )
-                                            }
-                                        }
-                                    },
-                                    colors = OutlinedTextFieldDefaults.colors(
-                                        focusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                                        focusedBorderColor = MaterialTheme.colorScheme.primary,
-                                        unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
-                                    ),
-                                    modifier = Modifier.fillMaxWidth(),
+                                val allBoardsSelected = activePortal == null
+                                PortalFilterChip(
+                                    label = "All Boards",
+                                    selected = allBoardsSelected,
+                                    onClick = { onSelectPortal(null) },
                                 )
+                                availablePortals.forEach { portalKey ->
+                                    val isSelected = activePortal == portalKey
+                                    PortalFilterChip(
+                                        label = portalKey.uppercase(Locale.ROOT),
+                                        selected = isSelected,
+                                        onClick = {
+                                            onSelectPortal(if (isSelected) null else portalKey)
+                                        },
+                                    )
+                                }
+                            }
 
-                                if (trimmedQuery.isNotEmpty()) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        modifier = Modifier.padding(horizontal = 4.dp),
-                                    ) {
-                                        when {
-                                            uiState.selectedFilter == "saved" -> Text(
-                                                text = "Filtering saved notices offline",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            if (uiState.isArchiveOpen && !isOpenFormsView) {
+                                FourColumnSegmentSwitcher(
+                                    segments = ARCHIVE_SEGMENTS,
+                                    selectedId = activeSegment,
+                                    onSelect = onSelectFilter,
+                                )
+                            } else if (isOpenFormsView) {
+                                Text(
+                                    text = "${archiveOrSearchList.size} active recruitment window(s) · sorted by closing date",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = colors.secondaryInk,
+                                    modifier = Modifier.padding(horizontal = 4.dp),
+                                )
+                            }
+
+                            if (isSearchMode) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier.padding(horizontal = 4.dp),
+                                ) {
+                                    when {
+                                        uiState.isSearching -> {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(12.dp),
+                                                strokeWidth = 1.8.dp,
+                                                color = colors.selectedBg,
                                             )
-                                            uiState.isSearching -> {
-                                                CircularProgressIndicator(
-                                                    modifier = Modifier.size(12.dp),
-                                                    strokeWidth = 1.8.dp,
-                                                )
-                                                Text(
-                                                    text = "Searching JKSSB archive...",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                )
-                                            }
-                                            uiState.searchError != null -> Text(
-                                                text = "Offline — showing ${filtered.size} local match(es)",
+                                            Text(
+                                                text = "Searching archive…",
                                                 style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                color = colors.secondaryInk,
                                             )
-                                            uiState.activeServerQuery.equals(trimmedQuery, ignoreCase = true) -> {
-                                                val label = if (uiState.selectedFilter == "all" && uiState.searchTotal > filtered.size) {
-                                                    "Showing ${filtered.size} of ${uiState.searchTotal} archive matches"
-                                                } else {
-                                                    "${filtered.size} match(es)"
-                                                }
-                                                Text(
-                                                    text = label,
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                )
+                                        }
+                                        uiState.searchError != null -> Text(
+                                            text = "Offline — showing ${archiveOrSearchList.size} local match(es)",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = colors.secondaryInk,
+                                        )
+                                        uiState.activeServerQuery.equals(trimmedQuery, ignoreCase = true) -> {
+                                            val label = if (!uiState.isArchiveOpen && activePortal == null &&
+                                                uiState.searchTotal > archiveOrSearchList.size
+                                            ) {
+                                                "Showing ${archiveOrSearchList.size} of ${uiState.searchTotal} archive matches"
+                                            } else {
+                                                "${archiveOrSearchList.size} match(es)"
                                             }
+                                            Text(
+                                                text = label,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = colors.secondaryInk,
+                                            )
                                         }
                                     }
                                 }
@@ -449,207 +567,699 @@ fun HomeScreen(
                     }
                 }
 
-                item(key = "quick_tiles") {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(IntrinsicSize.Min)
-                            .padding(horizontal = 16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        QuickStatTile(
-                            icon = Icons.Rounded.Schedule,
-                            title = "${openNotices.size} Open Now",
-                            subtitle = nextClosingLabel,
-                            isActive = uiState.selectedFilter == "open",
-                            accentColor = limeAccent,
-                            onClick = {
-                                onSelectFilter(if (uiState.selectedFilter == "open") "all" else "open")
-                            },
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight(),
-                        )
-                        QuickStatTile(
-                            icon = Icons.Rounded.Bookmark,
-                            title = "${prefs.bookmarkedIds.size} Saved",
-                            subtitle = null,
-                            isActive = uiState.selectedFilter == "saved",
-                            accentColor = violetAccent,
-                            onClick = {
-                                onSelectFilter(if (uiState.selectedFilter == "saved") "all" else "saved")
-                            },
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight(),
-                        )
-                    }
-                }
-
-                item(key = "filter_pills") {
-                    FilterPillRow(
-                        options = HOME_FILTERS,
-                        selectedId = uiState.selectedFilter,
-                        onSelect = onSelectFilter,
-                    )
-                }
-
                 if (uiState.errorMessage != null) {
                     item(key = "error_banner") {
                         Surface(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 16.dp),
-                            shape = RoundedCornerShape(20.dp),
+                            shape = RoundedCornerShape(18.dp),
                             color = MaterialTheme.colorScheme.errorContainer,
                         ) {
                             Text(
                                 text = "Offline mode: ${uiState.errorMessage}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onErrorContainer,
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
                             )
                         }
                     }
                 }
 
-                if (uiState.isLoading && uiState.notices.isEmpty()) {
-                    item(key = "loading") {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(220.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            CircularProgressIndicator()
+                if (!showArchiveOrSearchResults) {
+                    // CURATED HOME DASHBOARD MODE
+                    if (uiState.isLoading && uiState.notices.isEmpty()) {
+                        item(key = "cold_skeleton") {
+                            SkeletonNoticeRows(
+                                count = 5,
+                                modifier = Modifier.padding(horizontal = 16.dp),
+                            )
                         }
-                    }
-                } else if (filtered.isEmpty()) {
-                    item(key = "empty") {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 24.dp, vertical = 48.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                if (isSearchMode && uiState.isSearching) {
-                                    CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
-                                    Spacer(Modifier.height(8.dp))
+                    } else {
+                        // 1) 2-Up Bento Row
+                        item(key = "bento_row") {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp)
+                                    .height(IntrinsicSize.Min),
+                            ) {
+                                // Left Bento: Open forms (opens dedicated Open Forms list sorted by closing date)
+                                Surface(
+                                    shape = RoundedCornerShape(22.dp),
+                                    color = colors.bentoWashA,
+                                    border = BorderStroke(1.dp, colors.hairline.copy(alpha = 0.6f)),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxHeight()
+                                        .heightIn(min = 108.dp)
+                                        .clip(RoundedCornerShape(22.dp))
+                                        .clickable(onClick = onOpenOpenForms),
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(14.dp),
+                                        verticalArrangement = Arrangement.SpaceBetween,
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Text(
+                                                text = "Open forms",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = colors.secondaryInk,
+                                                maxLines = 1,
+                                            )
+                                            val closesShort = formatDisplayDate(soonestOpen?.applyEndDate, short = true)
+                                            if (closesShort != null) {
+                                                Surface(
+                                                    shape = RoundedCornerShape(999.dp),
+                                                    color = colors.elevated,
+                                                ) {
+                                                    Text(
+                                                        text = "Closes $closesShort",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = colors.ink,
+                                                        maxLines = 1,
+                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                                    )
+                                                }
+                                            }
+                                        }
+
+                                        Spacer(Modifier.height(10.dp))
+
+                                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            Text(
+                                                text = "${openNotices.size} Active",
+                                                style = MaterialTheme.typography.headlineMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                color = colors.ink,
+                                                maxLines = 1,
+                                            )
+                                            Text(
+                                                text = if (totalOpenPosts > 0) {
+                                                    "$totalOpenPosts posts open"
+                                                } else {
+                                                    "Tap to view windows"
+                                                },
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = colors.secondaryInk,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                    }
+                                }
+
+                                // Right Bento: Next schedule
+                                Surface(
+                                    shape = RoundedCornerShape(22.dp),
+                                    color = colors.bentoWashB,
+                                    border = BorderStroke(1.dp, colors.hairline.copy(alpha = 0.6f)),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxHeight()
+                                        .heightIn(min = 108.dp)
+                                        .clip(RoundedCornerShape(22.dp))
+                                        .clickable(onClick = onJumpToDates),
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(14.dp),
+                                        verticalArrangement = Arrangement.SpaceBetween,
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Text(
+                                                text = "Next schedule",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = colors.secondaryInk,
+                                                maxLines = 1,
+                                            )
+                                            if (nextExam != null) {
+                                                val examVis = CategoryVisuals.forCategory(nextExam.category)
+                                                SourceBadge(
+                                                    tag = nextExam.sourceTag,
+                                                    backgroundColor = examVis.badgeBg(isDark),
+                                                    contentColor = examVis.badgeFg(isDark),
+                                                )
+                                            }
+                                        }
+
+                                        Spacer(Modifier.height(8.dp))
+
+                                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Text(
+                                                text = formatDisplayDate(nextExam?.eventDate, short = true) ?: "Timetable",
+                                                style = MaterialTheme.typography.titleMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = colors.ink,
+                                                maxLines = 1,
+                                            )
+                                            Text(
+                                                text = nextExam?.displayTitle ?: "View upcoming exam & DV dates",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = colors.secondaryInk,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            Surface(
+                                                shape = RoundedCornerShape(999.dp),
+                                                color = colors.selectedBg,
+                                            ) {
+                                                Text(
+                                                    text = "Dates →",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = colors.selectedInk,
+                                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // 2) Grouped "Action required" Tinted Card
+                        if (actionRequiredItems.isNotEmpty()) {
+                            item(key = "action_required_group") {
+                                Surface(
+                                    shape = RoundedCornerShape(24.dp),
+                                    color = colors.groupedCardBg,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp),
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(14.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Text(
+                                                text = "Action required",
+                                                style = MaterialTheme.typography.titleMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = colors.groupedCardInk,
+                                            )
+                                            Surface(
+                                                shape = RoundedCornerShape(999.dp),
+                                                color = colors.elevated,
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(999.dp))
+                                                    .clickable(onClick = onJumpToDates),
+                                            ) {
+                                                Text(
+                                                    text = "View all ›",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = colors.ink,
+                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                                )
+                                            }
+                                        }
+
+                                        actionRequiredItems.take(3).forEach { item ->
+                                            val itemVisual = CategoryVisuals.forCategory(item.category)
+                                            val countdown = when {
+                                                isFutureOrToday(item.applyEndDate) ->
+                                                    deadlineCountdownText(item.applyEndDate)
+                                                isFutureOrToday(item.eventDate) ->
+                                                    eventCountdownText(item.eventDate, item.category)
+                                                else -> null
+                                            }
+                                            Surface(
+                                                shape = RoundedCornerShape(15.dp),
+                                                color = colors.elevated,
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(RoundedCornerShape(15.dp))
+                                                    .clickable { onOpenFullDetail(item) },
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(horizontal = 11.dp, vertical = 10.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                ) {
+                                                    SourceBadge(
+                                                        tag = item.sourceTag,
+                                                        backgroundColor = itemVisual.badgeBg(isDark),
+                                                        contentColor = itemVisual.badgeFg(isDark),
+                                                    )
+                                                    Text(
+                                                        text = item.displayTitle,
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        fontWeight = FontWeight.Medium,
+                                                        color = colors.ink,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        modifier = Modifier.weight(1f),
+                                                    )
+                                                    if (countdown != null) {
+                                                        Text(
+                                                            text = countdown,
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            color = colors.selectedBg,
+                                                            maxLines = 1,
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // 3) "Latest notices" Bounded Section Header + 4-Column Switcher
+                        item(key = "latest_section_header") {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp)
+                                    .padding(top = 4.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
                                     Text(
-                                        text = "Searching JKSSB archive...",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                } else {
-                                    Text(
-                                        text = if (uiState.selectedFilter == "saved" && savedDisplayList.isEmpty()) {
-                                            "No saved notices yet"
-                                        } else {
-                                            "No matching notices"
-                                        },
+                                        text = "Latest notices",
                                         style = MaterialTheme.typography.titleMedium,
                                         fontWeight = FontWeight.SemiBold,
+                                        color = colors.ink,
                                     )
-                                    Spacer(Modifier.height(4.dp))
                                     Text(
-                                        text = if (uiState.selectedFilter == "saved" && savedDisplayList.isEmpty()) {
-                                            "Bookmark any notice to keep it available offline."
-                                        } else {
-                                            "Try switching filters or pulling down to refresh."
-                                        },
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        text = "Full archive ($archiveTotal) ›",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = colors.selectedBg,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .clickable(onClick = onOpenArchive)
+                                            .padding(horizontal = 4.dp, vertical = 2.dp),
+                                    )
+                                }
+
+                                FourColumnSegmentSwitcher(
+                                    segments = DASHBOARD_SEGMENTS,
+                                    selectedId = activeSegment,
+                                    onSelect = onSelectFilter,
+                                )
+                            }
+                        }
+
+                        if (dashboardLatestNotices.isEmpty()) {
+                            item(key = "dashboard_empty_segment") {
+                                Surface(
+                                    shape = RoundedCornerShape(20.dp),
+                                    color = colors.elevated,
+                                    border = BorderStroke(1.dp, colors.hairline),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp),
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(18.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        Text(
+                                            text = "No recent notices in this category",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = colors.ink,
+                                        )
+                                        Text(
+                                            text = "Open the full archive to search older notices.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = colors.secondaryInk,
+                                        )
+                                    }
+                                }
+                            }
+                        } else {
+                            items(
+                                items = dashboardLatestNotices,
+                                key = { "dash_${it.id}" },
+                            ) { notice ->
+                                ExpandableNoticeCard(
+                                    notice = notice,
+                                    isDark = isDark,
+                                    isExpanded = expandedNoticeId == notice.id,
+                                    isUnread = notice.id !in prefs.readNoticeIds,
+                                    isBookmarked = notice.id in prefs.bookmarkedIds,
+                                    isReminded = notice.id in prefs.remindedIds,
+                                    isPdfCached = notice.id in uiState.cachedPdfIds,
+                                    isPdfDownloading = uiState.activePdfLoadingId == notice.id,
+                                    onToggleExpand = { onToggleExpand(notice) },
+                                    onOpenPdf = { onOpenPdf(notice) },
+                                    onToggleBookmark = { onToggleBookmark(notice) },
+                                    onToggleReminder = { onToggleReminder(notice) },
+                                    onOpenFullDetail = { onOpenFullDetail(notice) },
+                                    onTagClick = onTagClick,
+                                    modifier = Modifier.padding(horizontal = 16.dp),
+                                )
+                            }
+                        }
+
+                        // Footer button to open Full Archive
+                        item(key = "browse_full_archive_footer") {
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = colors.elevated,
+                                border = BorderStroke(1.dp, colors.hairline),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp)
+                                    .height(48.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .clickable(onClick = onOpenArchive),
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = "Browse all $archiveTotal historical notices →",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = colors.ink,
                                     )
                                 }
                             }
                         }
                     }
                 } else {
-                    items(filtered, key = { it.id }) { notice ->
-                        TintedNoticeCard(
-                            notice = notice,
-                            isDark = isDark,
-                            isBookmarked = notice.id in prefs.bookmarkedIds,
-                            isPdfCached = notice.id in uiState.cachedPdfIds,
-                            onClick = { onOpenNotice(notice) },
-                            onQuickAction = { onOpenNotice(notice) },
-                            modifier = Modifier.padding(horizontal = 16.dp),
+                    // ARCHIVE & UNIVERSAL SEARCH RESULTS MODE
+                    if (uiState.isLoading && uiState.notices.isEmpty()) {
+                        item(key = "archive_skeleton") {
+                            SkeletonNoticeRows(
+                                count = 5,
+                                modifier = Modifier.padding(horizontal = 16.dp),
+                            )
+                        }
+                    } else if (archiveOrSearchList.isEmpty()) {
+                        item(key = "archive_empty") {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 24.dp, vertical = 48.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    if (isSearchMode && uiState.isSearching) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(24.dp),
+                                            strokeWidth = 2.dp,
+                                            color = colors.selectedBg,
+                                        )
+                                        Spacer(Modifier.height(8.dp))
+                                        Text(
+                                            text = "Searching archive…",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = colors.secondaryInk,
+                                        )
+                                    } else {
+                                        Text(
+                                            text = "No matching notices",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = colors.ink,
+                                        )
+                                        Spacer(Modifier.height(4.dp))
+                                        Text(
+                                            text = "Try switching portal or category filters, or clear your search.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = colors.secondaryInk,
+                                            textAlign = TextAlign.Center,
+                                        )
+                                        if (!isSearchMode && uiState.hasMore && !uiState.isLoadingMore) {
+                                            Spacer(Modifier.height(12.dp))
+                                            Surface(
+                                                shape = RoundedCornerShape(999.dp),
+                                                color = colors.selectedBg,
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(999.dp))
+                                                    .clickable(onClick = onLoadMore),
+                                            ) {
+                                                Text(
+                                                    text = "Load older notices",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = colors.selectedInk,
+                                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        items(
+                            items = archiveOrSearchList,
+                            key = { "arch_${it.id}" },
+                        ) { notice ->
+                            ExpandableNoticeCard(
+                                notice = notice,
+                                isDark = isDark,
+                                isExpanded = expandedNoticeId == notice.id,
+                                isUnread = notice.id !in prefs.readNoticeIds,
+                                isBookmarked = notice.id in prefs.bookmarkedIds,
+                                isReminded = notice.id in prefs.remindedIds,
+                                isPdfCached = notice.id in uiState.cachedPdfIds,
+                                isPdfDownloading = uiState.activePdfLoadingId == notice.id,
+                                onToggleExpand = { onToggleExpand(notice) },
+                                onOpenPdf = { onOpenPdf(notice) },
+                                onToggleBookmark = { onToggleBookmark(notice) },
+                                onToggleReminder = { onToggleReminder(notice) },
+                                onOpenFullDetail = { onOpenFullDetail(notice) },
+                                onTagClick = onTagClick,
+                                modifier = Modifier.padding(horizontal = 16.dp),
+                            )
+                        }
+                    }
+
+                    if (isPaginatingNow) {
+                        item(key = "load_more_spinner") {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 12.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp,
+                                    color = colors.selectedBg,
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = "Loading older notices…",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = colors.secondaryInk,
+                                )
+                            }
+                        }
+                    } else if (!isSearchMode && loadMoreError != null && uiState.hasMore) {
+                        item(key = "load_more_retry") {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 8.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = colors.elevated,
+                                    border = BorderStroke(1.dp, colors.hairline),
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .clickable(onClick = onLoadMore),
+                                ) {
+                                    Text(
+                                        text = "Couldn't load more • Tap to retry",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = colors.secondaryInk,
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PillSearchBar(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    focusRequester: FocusRequester,
+    onSearchAction: () -> Unit,
+) {
+    val colors = SunehaDesign.colors
+    var isFocused by remember { mutableStateOf(false) }
+
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = colors.elevated,
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (isFocused) colors.selectedBg else colors.hairline,
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(46.dp),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Search,
+                contentDescription = null,
+                tint = if (isFocused) colors.selectedBg else colors.secondaryInk,
+                modifier = Modifier.size(19.dp),
+            )
+            Box(
+                modifier = Modifier.weight(1f),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                if (value.isEmpty()) {
+                    Text(
+                        text = placeholder,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = colors.mutedInk,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                BasicTextField(
+                    value = value,
+                    onValueChange = onValueChange,
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.ink),
+                    cursorBrush = SolidColor(colors.selectedBg),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = { onSearchAction() }),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusRequester(focusRequester)
+                        .onFocusChanged { isFocused = it.isFocused },
+                )
+            }
+            if (value.isNotEmpty()) {
+                Surface(
+                    shape = CircleShape,
+                    color = colors.subtle,
+                    modifier = Modifier
+                        .size(26.dp)
+                        .clip(CircleShape)
+                        .clickable { onValueChange("") },
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Clear search",
+                            tint = colors.secondaryInk,
+                            modifier = Modifier.size(15.dp),
                         )
                     }
                 }
+            }
+        }
+    }
+}
 
-                if (isPaginatingNow) {
-                    item(key = "load_more_spinner") {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 12.dp),
-                            horizontalArrangement = Arrangement.Center,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(18.dp),
-                                strokeWidth = 2.dp,
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = "Loading older notices...",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                } else if (!isSearchMode && loadMoreError != null && uiState.hasMore && uiState.selectedFilter != "saved") {
-                    item(key = "load_more_retry") {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 8.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Surface(
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.surfaceContainer,
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .clickable(onClick = onLoadMore),
-                            ) {
-                                Text(
-                                    text = "Couldn't load more • Tap to retry",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                                )
-                            }
-                        }
-                    }
-                } else if (!isSearchMode && uiState.selectedFilter != "saved" && uiState.selectedFilter != "all" &&
-                    uiState.hasMore && !hasScrolled
+@Composable
+private fun PortalFilterChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    val colors = SunehaDesign.colors
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = if (selected) colors.selectedBg else colors.elevated,
+        border = if (selected) null else BorderStroke(1.dp, colors.hairline),
+        modifier = Modifier
+            .clip(RoundedCornerShape(999.dp))
+            .clickable(onClick = onClick),
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            color = if (selected) colors.selectedInk else colors.secondaryInk,
+            modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp),
+        )
+    }
+}
+
+@Composable
+private fun FourColumnSegmentSwitcher(
+    segments: List<Pair<String, String>>,
+    selectedId: String,
+    onSelect: (String) -> Unit,
+) {
+    val colors = SunehaDesign.colors
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = colors.elevated,
+        border = BorderStroke(1.dp, colors.hairline),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            segments.forEach { (id, label) ->
+                val selected = selectedId == id
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = if (selected) colors.selectedBg else Color.Transparent,
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(999.dp))
+                        .clickable { onSelect(id) },
                 ) {
-                    item(key = "load_more_button") {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 8.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Surface(
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.surfaceContainer,
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .clickable(onClick = onLoadMore),
-                            ) {
-                                Text(
-                                    text = "Load older notices",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                                )
-                            }
-                        }
-                    }
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                        color = if (selected) colors.selectedInk else colors.secondaryInk,
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 8.dp),
+                    )
                 }
             }
         }

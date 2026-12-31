@@ -10,8 +10,10 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -48,12 +50,12 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -61,12 +63,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import `in`.suneha.app.data.model.NoticeItem
+import `in`.suneha.app.ui.components.SourceBadge
 import `in`.suneha.app.ui.theme.CategoryVisuals
+import `in`.suneha.app.ui.theme.SunehaDesign
 import `in`.suneha.app.ui.theme.deadlineCountdownText
 import `in`.suneha.app.ui.theme.eventCountdownText
 import `in`.suneha.app.ui.theme.formatDisplayDate
@@ -90,10 +95,12 @@ fun DetailScreen(
     onTagClick: (String) -> Unit = {},
 ) {
     val context = LocalContext.current
+    val colors = SunehaDesign.colors
     val visual = CategoryVisuals.forCategory(notice.category)
-    val accent = visual.accent(isDark)
-    val onAccent = visual.onAccent(isDark)
-    val container = visual.container(isDark)
+    val badgeBg = visual.badgeBg(isDark)
+    val badgeFg = visual.badgeFg(isDark)
+    val ctaBg = visual.ctaBg(isDark)
+    val ctaFg = visual.ctaFg(isDark)
 
     val eventLabel = when (notice.category) {
         "dv_notice" -> "DV Date"
@@ -129,51 +136,79 @@ fun DetailScreen(
                 title = {
                     Text(
                         text = visual.label,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.ink,
                     )
                 },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
+                    Box(modifier = Modifier.padding(start = 8.dp)) {
+                        DetailIconAction(
+                            onClick = onBack,
+                            contentDescription = "Back",
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                contentDescription = "Back",
+                                tint = colors.ink,
+                                modifier = Modifier.size(19.dp),
+                            )
+                        }
                     }
                 },
                 actions = {
-                    IconButton(onClick = onToggleBookmark) {
+                    DetailIconAction(
+                        onClick = onToggleBookmark,
+                        contentDescription = "Bookmark",
+                        isActive = isBookmarked,
+                    ) {
                         Icon(
                             imageVector = if (isBookmarked) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
                             contentDescription = "Bookmark",
-                            tint = if (isBookmarked) accent else MaterialTheme.colorScheme.onSurface,
+                            tint = if (isBookmarked) colors.selectedInk else colors.ink,
+                            modifier = Modifier.size(19.dp),
                         )
                     }
-                    IconButton(onClick = {
-                        val shareText = buildString {
-                            appendLine(notice.notificationTitle)
-                            appendLine(notice.oneLineSummary)
-                            appendLine()
-                            append("Official PDF: ${notice.officialUrl}")
-                            notice.cachedPdfUrl?.takeIf { it.isNotBlank() }?.let { cachedUrl ->
-                                appendLine()
-                                append("Mirror PDF (fast backup): $cachedUrl")
-                            }
+                    Spacer(Modifier.width(8.dp))
+                    Box(modifier = Modifier.padding(end = 12.dp)) {
+                        DetailIconAction(
+                            onClick = {
+                                val shareText = buildString {
+                                    appendLine(notice.notificationTitle)
+                                    appendLine(notice.oneLineSummary)
+                                    appendLine()
+                                    append("Official ${notice.sourceTag} PDF: ${notice.officialUrl}")
+                                    notice.cachedPdfUrl?.takeIf { it.isNotBlank() }?.let { cachedUrl ->
+                                        appendLine()
+                                        append("Mirror PDF (fast backup): $cachedUrl")
+                                    }
+                                }
+                                val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_TEXT, shareText)
+                                }
+                                context.startActivity(Intent.createChooser(sendIntent, "Share notice"))
+                            },
+                            contentDescription = "Share",
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Share,
+                                contentDescription = "Share",
+                                tint = colors.ink,
+                                modifier = Modifier.size(18.dp),
+                            )
                         }
-                        val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                            type = "text/plain"
-                            putExtra(Intent.EXTRA_TEXT, shareText)
-                        }
-                        context.startActivity(Intent.createChooser(sendIntent, "Share notice"))
-                    }) {
-                        Icon(Icons.Rounded.Share, contentDescription = "Share")
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background,
+                    containerColor = colors.canvas,
+                    scrolledContainerColor = colors.canvas,
                 ),
                 windowInsets = TopAppBarDefaults.windowInsets
                     .union(WindowInsets.displayCutout.only(WindowInsetsSides.Top)),
             )
         },
-        containerColor = MaterialTheme.colorScheme.background,
+        containerColor = colors.canvas,
     ) { innerPadding ->
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
@@ -188,8 +223,8 @@ fun DetailScreen(
             item(key = "hero") {
                 Surface(
                     shape = RoundedCornerShape(24.dp),
-                    color = container,
-                    border = BorderStroke(1.dp, accent.copy(alpha = 0.25f)),
+                    color = colors.elevated,
+                    border = BorderStroke(1.dp, colors.hairline),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Column(modifier = Modifier.padding(18.dp)) {
@@ -197,86 +232,89 @@ fun DetailScreen(
                             verticalArrangement = Arrangement.spacedBy(6.dp),
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            Surface(
-                                shape = CircleShape,
-                                color = accent.copy(alpha = 0.18f),
-                            ) {
-                                Text(
-                                    text = notice.siteKey.uppercase() +
-                                        (notice.advtNumber?.let { " • Advt $it" } ?: ""),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = accent,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                )
+                            SourceBadge(
+                                tag = notice.sourceTag,
+                                backgroundColor = badgeBg,
+                                contentColor = badgeFg,
+                            )
+                            notice.advtNumber?.takeIf { it.isNotBlank() }?.let { advt ->
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = colors.subtle,
+                                    border = BorderStroke(1.dp, colors.hairline),
+                                ) {
+                                    Text(
+                                        text = "Advt $advt",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = colors.secondaryInk,
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+                                    )
+                                }
                             }
                             deadlineCountdownText(notice.applyEndDate)?.let { badge ->
-                                Surface(
-                                    shape = CircleShape,
-                                    color = accent,
-                                ) {
-                                    Text(
-                                        text = badge,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = onAccent,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                    )
-                                }
+                                DetailSemanticPill(
+                                    label = badge,
+                                    backgroundColor = colors.deadlineTint,
+                                    dotColor = colors.deadlineDot,
+                                )
                             }
                             eventCountdownText(notice.eventDate, notice.category)?.let { badge ->
-                                Surface(
-                                    shape = CircleShape,
-                                    color = accent,
-                                ) {
-                                    Text(
-                                        text = badge,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = onAccent,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                    )
-                                }
+                                DetailSemanticPill(
+                                    label = badge,
+                                    backgroundColor = colors.examTint,
+                                    dotColor = colors.examDot,
+                                )
                             }
                         }
 
-                        Spacer(Modifier.height(10.dp))
+                        Spacer(Modifier.height(12.dp))
                         Text(
-                            text = notice.notificationTitle,
-                            style = MaterialTheme.typography.titleLarge,
+                            text = notice.displayTitle,
+                            style = MaterialTheme.typography.headlineSmall,
                             fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface,
+                            color = colors.ink,
                         )
-                        Spacer(Modifier.height(6.dp))
+                        Spacer(Modifier.height(8.dp))
                         Text(
                             text = notice.oneLineSummary,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = colors.secondaryInk,
                         )
 
-                        Spacer(Modifier.height(12.dp))
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            notice.totalPosts?.let {
-                                MetricBadge("Posts", "$it", accent)
-                            }
-                            formatDisplayDate(notice.issuedDate)?.let {
-                                MetricBadge("Issued", it, accent)
-                            }
-                            formatDisplayDate(notice.applyStartDate)?.let {
-                                MetricBadge("Opens", it, accent)
-                            }
-                            formatDisplayDate(notice.applyEndDate)?.let {
-                                MetricBadge("Closes", it, accent)
-                            }
-                            formatDisplayDate(notice.eventDate)?.let {
-                                MetricBadge(eventLabel, it, accent)
-                            }
-                            notice.pdfPageCount?.let {
-                                val sizeKb = (notice.pdfSizeBytes ?: 0L) / 1024L
-                                MetricBadge("PDF", "$it pp • ${sizeKb} KB", accent)
+                        val hasAnyMetrics = notice.totalPosts != null ||
+                            notice.issuedDate != null ||
+                            notice.applyStartDate != null ||
+                            notice.applyEndDate != null ||
+                            notice.eventDate != null ||
+                            notice.pdfPageCount != null
+
+                        if (hasAnyMetrics) {
+                            Spacer(Modifier.height(14.dp))
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                notice.totalPosts?.let {
+                                    MetricBadge("Posts", "$it", badgeFg)
+                                }
+                                formatDisplayDate(notice.issuedDate)?.let {
+                                    MetricBadge("Issued", it, colors.ink)
+                                }
+                                formatDisplayDate(notice.applyStartDate)?.let {
+                                    MetricBadge("Opens", it, colors.ink)
+                                }
+                                formatDisplayDate(notice.applyEndDate)?.let {
+                                    MetricBadge("Closes", it, colors.deadlineDot)
+                                }
+                                formatDisplayDate(notice.eventDate)?.let {
+                                    MetricBadge(eventLabel, it, colors.examDot)
+                                }
+                                notice.pdfPageCount?.let {
+                                    val sizeKb = (notice.pdfSizeBytes ?: 0L) / 1024L
+                                    val pdfValue = if (sizeKb > 0L) "$it pp • $sizeKb KB" else "$it pp"
+                                    MetricBadge("PDF", pdfValue, colors.ink)
+                                }
                             }
                         }
                     }
@@ -293,106 +331,117 @@ fun DetailScreen(
                     }
                 }
 
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     if (hasCachedPdfAvailable) {
                         Button(
                             onClick = onOpenCachedPdf,
                             enabled = !isPdfDownloading,
-                            shape = RoundedCornerShape(18.dp),
+                            shape = RoundedCornerShape(16.dp),
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = accent,
-                                contentColor = onAccent,
+                                containerColor = ctaBg,
+                                contentColor = ctaFg,
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(46.dp),
+                                .height(48.dp),
                         ) {
                             if (isPdfDownloading) {
                                 CircularProgressIndicator(
                                     modifier = Modifier.size(18.dp),
                                     strokeWidth = 2.dp,
-                                    color = onAccent,
+                                    color = ctaFg,
                                 )
                                 Spacer(Modifier.width(8.dp))
                                 Text(
-                                    "Downloading cached PDF...",
+                                    text = "Downloading ${notice.sourceTag} PDF…",
                                     style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.Bold,
+                                    fontWeight = FontWeight.SemiBold,
                                 )
                             } else {
                                 Icon(
-                                    Icons.Rounded.PictureAsPdf,
+                                    imageVector = Icons.Rounded.PictureAsPdf,
                                     contentDescription = null,
                                     modifier = Modifier.size(18.dp),
                                 )
                                 Spacer(Modifier.width(8.dp))
                                 Text(
-                                    text = if (isPdfCached) "Read Cached PDF (Offline)" else "Download & Read PDF",
+                                    text = if (isPdfCached) {
+                                        "Open Official ${notice.sourceTag} PDF (Offline)"
+                                    } else {
+                                        "Open Official ${notice.sourceTag} PDF"
+                                    },
                                     style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.Bold,
+                                    fontWeight = FontWeight.SemiBold,
                                 )
                             }
                         }
 
                         OutlinedButton(
                             onClick = openOfficialLink,
-                            shape = RoundedCornerShape(18.dp),
+                            shape = RoundedCornerShape(16.dp),
+                            border = BorderStroke(1.dp, colors.hairline),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = colors.elevated,
+                                contentColor = colors.ink,
+                            ),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(42.dp),
+                                .height(44.dp),
                         ) {
                             Icon(
-                                Icons.AutoMirrored.Rounded.OpenInNew,
+                                imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
                                 contentDescription = null,
                                 modifier = Modifier.size(16.dp),
                             )
                             Spacer(Modifier.width(8.dp))
                             Text(
-                                "Open Official JKSSB PDF Link",
+                                text = "Open ${notice.sourceTag} Portal Link",
                                 style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
                             )
                         }
                     } else {
                         Button(
                             onClick = openOfficialLink,
-                            shape = RoundedCornerShape(18.dp),
+                            shape = RoundedCornerShape(16.dp),
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = accent,
-                                contentColor = onAccent,
+                                containerColor = ctaBg,
+                                contentColor = ctaFg,
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(46.dp),
+                                .height(48.dp),
                         ) {
                             Icon(
-                                Icons.AutoMirrored.Rounded.OpenInNew,
+                                imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
                                 contentDescription = null,
                                 modifier = Modifier.size(18.dp),
                             )
                             Spacer(Modifier.width(8.dp))
                             Text(
-                                "Open Official PDF on JKSSB",
+                                text = "Open Official ${notice.sourceTag} PDF",
                                 style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
+                                fontWeight = FontWeight.SemiBold,
                             )
                         }
                         Text(
-                            text = "Archived notice — opens directly from jkssb.nic.in",
+                            text = "Archived notice — opens directly from the official ${notice.sourceTag} portal",
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = colors.secondaryInk,
                             modifier = Modifier.padding(horizontal = 4.dp),
                         )
                     }
 
                     if (hasFutureDate) {
                         Surface(
-                            shape = RoundedCornerShape(18.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            shape = RoundedCornerShape(22.dp),
+                            color = colors.elevated,
+                            border = BorderStroke(1.dp, colors.hairline),
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Column(
-                                modifier = Modifier.padding(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -402,23 +451,31 @@ fun DetailScreen(
                                     Icon(
                                         imageVector = Icons.Rounded.NotificationsActive,
                                         contentDescription = null,
-                                        tint = if (isReminded) accent else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(18.dp),
+                                        tint = if (isReminded) colors.selectedBg else colors.secondaryInk,
+                                        modifier = Modifier.size(20.dp),
                                     )
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
                                             text = "Local Deadline Reminder",
                                             style = MaterialTheme.typography.labelLarge,
                                             fontWeight = FontWeight.SemiBold,
+                                            color = colors.ink,
                                         )
                                         Text(
                                             text = "Alerts 7 days, 3 days & 24 hrs before closing or event",
                                             style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            color = colors.secondaryInk,
                                         )
                                     }
                                     Switch(
                                         checked = isReminded,
+                                        colors = SwitchDefaults.colors(
+                                            checkedThumbColor = colors.selectedInk,
+                                            checkedTrackColor = colors.selectedBg,
+                                            uncheckedThumbColor = colors.secondaryInk,
+                                            uncheckedTrackColor = colors.subtle,
+                                            uncheckedBorderColor = colors.hairline,
+                                        ),
                                         onCheckedChange = { enable ->
                                             if (enable &&
                                                 Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -461,9 +518,14 @@ fun DetailScreen(
                                             }
                                         },
                                         shape = RoundedCornerShape(14.dp),
+                                        border = BorderStroke(1.dp, colors.hairline),
+                                        colors = ButtonDefaults.outlinedButtonColors(
+                                            containerColor = colors.subtle,
+                                            contentColor = colors.ink,
+                                        ),
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .height(40.dp),
+                                            .height(42.dp),
                                     ) {
                                         Icon(
                                             imageVector = Icons.Rounded.EventAvailable,
@@ -474,6 +536,7 @@ fun DetailScreen(
                                         Text(
                                             text = "$labelText (${formatDisplayDate(isoDate, short = true) ?: isoDate})",
                                             style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.SemiBold,
                                         )
                                     }
                                 }
@@ -486,18 +549,20 @@ fun DetailScreen(
             if (notice.highlights.isNotEmpty()) {
                 item(key = "highlights") {
                     Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        shape = RoundedCornerShape(22.dp),
+                        color = colors.elevated,
+                        border = BorderStroke(1.dp, colors.hairline),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Column(
-                            modifier = Modifier.padding(14.dp),
+                            modifier = Modifier.padding(16.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Text(
-                                text = "Key Highlights",
+                                text = "Key highlights",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.SemiBold,
+                                color = colors.ink,
                             )
                             notice.highlights.forEach { point ->
                                 Row(
@@ -507,15 +572,15 @@ fun DetailScreen(
                                     Icon(
                                         imageVector = Icons.Rounded.CheckCircle,
                                         contentDescription = null,
-                                        tint = accent,
+                                        tint = badgeFg,
                                         modifier = Modifier
-                                            .padding(top = 2.dp)
+                                            .padding(top = 3.dp)
                                             .size(15.dp),
                                     )
                                     Text(
                                         text = point,
                                         style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurface,
+                                        color = colors.ink,
                                     )
                                 }
                             }
@@ -523,7 +588,8 @@ fun DetailScreen(
                                 Text(
                                     text = "Fee: $fee",
                                     style = MaterialTheme.typography.labelLarge,
-                                    color = accent,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = badgeFg,
                                 )
                             }
                         }
@@ -534,22 +600,23 @@ fun DetailScreen(
             if (notice.departments.isNotEmpty() || notice.qualifications.isNotEmpty() || notice.cadres.isNotEmpty()) {
                 item(key = "tags") {
                     Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        shape = RoundedCornerShape(22.dp),
+                        color = colors.elevated,
+                        border = BorderStroke(1.dp, colors.hairline),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Column(
-                            modifier = Modifier.padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             if (notice.qualifications.isNotEmpty()) {
-                                TagGroup("Qualifications", notice.qualifications, accent, onTagClick)
+                                TagGroup("Qualifications", notice.qualifications, badgeFg, onTagClick)
                             }
                             if (notice.departments.isNotEmpty()) {
-                                TagGroup("Departments", notice.departments, MaterialTheme.colorScheme.secondary, onTagClick)
+                                TagGroup("Departments", notice.departments, colors.selectedBg, onTagClick)
                             }
                             if (notice.cadres.isNotEmpty()) {
-                                TagGroup("Cadres", notice.cadres, MaterialTheme.colorScheme.tertiary, onTagClick)
+                                TagGroup("Cadres", notice.cadres, colors.examDot, onTagClick)
                             }
                         }
                     }
@@ -559,21 +626,23 @@ fun DetailScreen(
             notice.detailedSummary?.takeIf { it.isNotBlank() }?.let { details ->
                 item(key = "details") {
                     Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        shape = RoundedCornerShape(22.dp),
+                        color = colors.elevated,
+                        border = BorderStroke(1.dp, colors.hairline),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Column(modifier = Modifier.padding(14.dp)) {
+                        Column(modifier = Modifier.padding(16.dp)) {
                             Text(
                                 text = "Summary",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.SemiBold,
+                                color = colors.ink,
                             )
                             Spacer(Modifier.height(6.dp))
                             Text(
                                 text = details,
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = colors.secondaryInk,
                             )
                         }
                     }
@@ -582,30 +651,86 @@ fun DetailScreen(
 
             item(key = "ai_disclaimer") {
                 Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    shape = RoundedCornerShape(18.dp),
+                    color = colors.elevated,
+                    border = BorderStroke(1.dp, colors.hairline),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Row(
-                        modifier = Modifier.padding(12.dp),
+                        modifier = Modifier.padding(13.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.AutoAwesome,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
+                            tint = colors.selectedBg,
                             modifier = Modifier.size(16.dp),
                         )
                         Text(
-                            text = "AI-generated summary (${notice.aiModel ?: "fallback"}) — always verify exact dates, age limits, and eligibility in the official PDF. Suneha is not affiliated with JKSSB.",
+                            text = "Always verify exact dates and eligibility in the official ${notice.sourceTag} PDF. Suneha is an independent app.",
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = colors.secondaryInk,
                         )
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun DetailIconAction(
+    onClick: () -> Unit,
+    contentDescription: String,
+    isActive: Boolean = false,
+    content: @Composable () -> Unit,
+) {
+    val colors = SunehaDesign.colors
+    Surface(
+        shape = CircleShape,
+        color = if (isActive) colors.selectedBg else colors.elevated,
+        border = if (isActive) null else BorderStroke(1.dp, colors.hairline),
+        modifier = Modifier
+            .size(38.dp)
+            .clip(CircleShape)
+            .clickable(onClick = onClick),
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            content()
+        }
+    }
+}
+
+@Composable
+private fun DetailSemanticPill(
+    label: String,
+    backgroundColor: Color,
+    dotColor: Color,
+) {
+    val colors = SunehaDesign.colors
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = backgroundColor,
+        border = BorderStroke(1.dp, dotColor.copy(alpha = 0.25f)),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(6.dp)
+                    .clip(CircleShape)
+                    .background(dotColor),
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = colors.ink,
+            )
         }
     }
 }
@@ -621,11 +746,11 @@ private fun buildCalendarIntent(
     val description = buildString {
         appendLine(notice.oneLineSummary)
         appendLine()
-        appendLine("Official PDF: ${notice.officialUrl}")
+        appendLine("Official ${notice.sourceTag} PDF: ${notice.officialUrl}")
         notice.cachedPdfUrl?.takeIf { it.isNotBlank() }?.let { cachedUrl ->
             appendLine("Mirror PDF (fast backup): $cachedUrl")
         }
-        append("Added from Suneha (independent app — verify details in the official PDF).")
+        append("Added from Suneha (independent app — verify details in the official ${notice.sourceTag} PDF).")
     }
     return Intent(Intent.ACTION_INSERT).apply {
         data = CalendarContract.Events.CONTENT_URI
@@ -641,22 +766,24 @@ private fun buildCalendarIntent(
 private fun MetricBadge(
     label: String,
     value: String,
-    accent: androidx.compose.ui.graphics.Color,
+    accent: Color,
 ) {
+    val colors = SunehaDesign.colors
     Surface(
         shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.background.copy(alpha = 0.45f),
+        color = colors.subtle,
+        border = BorderStroke(1.dp, colors.hairline),
     ) {
-        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)) {
+        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = colors.secondaryInk,
             )
             Text(
                 text = value,
                 style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.Bold,
+                fontWeight = FontWeight.SemiBold,
                 color = accent,
             )
         }
@@ -668,15 +795,16 @@ private fun MetricBadge(
 private fun TagGroup(
     title: String,
     tags: List<String>,
-    tint: androidx.compose.ui.graphics.Color,
+    tint: Color,
     onTagClick: (String) -> Unit,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+    val colors = SunehaDesign.colors
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(
             text = title,
             style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            fontWeight = FontWeight.SemiBold,
+            color = colors.secondaryInk,
         )
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -684,17 +812,19 @@ private fun TagGroup(
         ) {
             tags.forEach { tag ->
                 Surface(
-                    shape = CircleShape,
-                    color = tint.copy(alpha = 0.14f),
+                    shape = RoundedCornerShape(999.dp),
+                    color = colors.subtle,
+                    border = BorderStroke(1.dp, colors.hairline),
                     modifier = Modifier
-                        .clip(CircleShape)
+                        .clip(RoundedCornerShape(999.dp))
                         .clickable { onTagClick(tag) },
                 ) {
                     Text(
                         text = tag,
                         style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Medium,
                         color = tint,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
                     )
                 }
             }

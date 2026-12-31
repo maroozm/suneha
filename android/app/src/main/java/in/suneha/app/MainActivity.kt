@@ -8,6 +8,7 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -15,21 +16,15 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.CalendarMonth
-import androidx.compose.material.icons.rounded.Home
-import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -49,15 +44,21 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import `in`.suneha.app.data.model.NoticeItem
 import `in`.suneha.app.data.store.ThemeMode
 import `in`.suneha.app.notifications.NotificationHelper
 import `in`.suneha.app.ui.SunehaViewModel
+import `in`.suneha.app.ui.components.FloatingNavDock
+import `in`.suneha.app.ui.components.NotificationsInboxSheet
 import `in`.suneha.app.ui.components.OnboardingDialog
+import `in`.suneha.app.ui.components.SunehaDockTab
 import `in`.suneha.app.ui.screens.DeadlinesScreen
 import `in`.suneha.app.ui.screens.DetailScreen
 import `in`.suneha.app.ui.screens.HomeScreen
 import `in`.suneha.app.ui.screens.PdfViewerScreen
+import `in`.suneha.app.ui.screens.SavedScreen
 import `in`.suneha.app.ui.screens.SettingsScreen
+import `in`.suneha.app.ui.theme.SunehaDesign
 import `in`.suneha.app.ui.theme.SunehaTheme
 import java.io.File
 
@@ -122,15 +123,9 @@ class MainActivity : ComponentActivity() {
         intent?.getStringExtra(NotificationHelper.EXTRA_NOTICE_ID)?.trim()?.takeIf { it.isNotEmpty() }
 }
 
-private enum class TopTab(val label: String) {
-    HOME("Home"),
-    DATES("Dates"),
-    SETTINGS("Settings"),
-}
-
-private val TopTabSaver = Saver<TopTab, String>(
+private val DockTabSaver = Saver<SunehaDockTab, String>(
     save = { it.name },
-    restore = { name -> runCatching { TopTab.valueOf(name) }.getOrDefault(TopTab.HOME) },
+    restore = { name -> runCatching { SunehaDockTab.valueOf(name) }.getOrDefault(SunehaDockTab.HOME) },
 )
 
 @Composable
@@ -149,7 +144,9 @@ private fun SunehaAppShell(
         OnboardingDialog(onComplete = vm::completeOnboarding)
     }
 
-    var currentTab by rememberSaveable(stateSaver = TopTabSaver) { mutableStateOf(TopTab.HOME) }
+    var currentTab by rememberSaveable(stateSaver = DockTabSaver) { mutableStateOf(SunehaDockTab.HOME) }
+    var expandedNoticeId by rememberSaveable { mutableStateOf<String?>(null) }
+    var isInboxOpen by rememberSaveable { mutableStateOf(false) }
     var activeNoticeId by rememberSaveable { mutableStateOf<String?>(null) }
     var activePdfTitle by rememberSaveable { mutableStateOf<String?>(null) }
     var activePdfPath by rememberSaveable { mutableStateOf<String?>(null) }
@@ -162,10 +159,59 @@ private fun SunehaAppShell(
             activePdfPath = null
             activePdfTitle = null
             activePdfIsScanned = false
+            isInboxOpen = false
             activeNoticeId = pendingNoticeId
             vm.ensureNoticeLoaded(pendingNoticeId)
             onConsumePendingNoticeId()
         }
+    }
+
+    val openPdfAction: (NoticeItem) -> Unit = { notice ->
+        vm.markNoticeRead(notice.id)
+        vm.downloadAndOpenPdf(
+            notice = notice,
+            onReady = { file ->
+                activePdfTitle = notice.displayTitle
+                activePdfPath = file.absolutePath
+                activePdfIsScanned = notice.pdfIsScanned
+            },
+            onError = { msg -> Toast.makeText(context, msg, Toast.LENGTH_LONG).show() },
+        )
+    }
+
+    val toggleExpandAction: (NoticeItem) -> Unit = { notice ->
+        if (expandedNoticeId == notice.id) {
+            expandedNoticeId = null
+        } else {
+            expandedNoticeId = notice.id
+            vm.markNoticeRead(notice.id)
+        }
+    }
+
+    val toggleBookmarkAction: (NoticeItem) -> Unit = { notice ->
+        val wasSaved = notice.id in prefs.bookmarkedIds
+        vm.toggleBookmark(notice.id)
+        vm.showFloatingToast(if (wasSaved) "Removed from Saved" else "Saved offline")
+    }
+
+    val toggleReminderAction: (NoticeItem) -> Unit = { notice ->
+        val wasReminded = notice.id in prefs.remindedIds
+        vm.toggleDeadlineReminder(notice)
+        vm.showFloatingToast(
+            if (wasReminded) "Reminder turned off" else "Reminder set · 7d, 3d & 24h",
+        )
+    }
+
+    val openFullDetailAction: (NoticeItem) -> Unit = { notice ->
+        vm.markNoticeRead(notice.id)
+        activeNoticeId = notice.id
+    }
+
+    val tagClickAction: (String) -> Unit = { tag ->
+        expandedNoticeId = null
+        activeNoticeId = null
+        currentTab = SunehaDockTab.HOME
+        vm.applyTagFilter(tag)
     }
 
     val openPdfPath = activePdfPath
@@ -220,24 +266,10 @@ private fun SunehaAppShell(
                 activeNoticeId = null
                 vm.clearDetailError()
             },
-            onToggleBookmark = { vm.toggleBookmark(openNotice.id) },
-            onToggleReminder = { vm.toggleDeadlineReminder(openNotice) },
-            onOpenCachedPdf = {
-                vm.downloadAndOpenPdf(
-                    notice = openNotice,
-                    onReady = { file ->
-                        activePdfTitle = openNotice.notificationTitle
-                        activePdfPath = file.absolutePath
-                        activePdfIsScanned = openNotice.pdfIsScanned
-                    },
-                    onError = { msg -> Toast.makeText(context, msg, Toast.LENGTH_LONG).show() },
-                )
-            },
-            onTagClick = { tag ->
-                vm.applyTagFilter(tag)
-                activeNoticeId = null
-                currentTab = TopTab.HOME
-            },
+            onToggleBookmark = { toggleBookmarkAction(openNotice) },
+            onToggleReminder = { toggleReminderAction(openNotice) },
+            onOpenCachedPdf = { openPdfAction(openNotice) },
+            onTagClick = tagClickAction,
         )
         return
     }
@@ -249,7 +281,7 @@ private fun SunehaAppShell(
         }
         Scaffold(
             modifier = Modifier.fillMaxSize(),
-            containerColor = MaterialTheme.colorScheme.background,
+            containerColor = SunehaDesign.colors.canvas,
         ) { padding ->
             Box(
                 modifier = Modifier
@@ -302,57 +334,118 @@ private fun SunehaAppShell(
         return
     }
 
-    Scaffold(
-        modifier = Modifier.fillMaxSize(),
-        containerColor = MaterialTheme.colorScheme.background,
-        contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        bottomBar = {
-            NavigationBar(
-                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-            ) {
-                NavigationBarItem(
-                    selected = currentTab == TopTab.HOME,
-                    onClick = { currentTab = TopTab.HOME },
-                    icon = { Icon(Icons.Rounded.Home, contentDescription = "Home", modifier = Modifier.size(22.dp)) },
-                    label = { Text(TopTab.HOME.label, style = MaterialTheme.typography.labelMedium) },
-                )
-                NavigationBarItem(
-                    selected = currentTab == TopTab.DATES,
-                    onClick = { currentTab = TopTab.DATES },
-                    icon = { Icon(Icons.Rounded.CalendarMonth, contentDescription = "Dates", modifier = Modifier.size(22.dp)) },
-                    label = { Text(TopTab.DATES.label, style = MaterialTheme.typography.labelMedium) },
-                )
-                NavigationBarItem(
-                    selected = currentTab == TopTab.SETTINGS,
-                    onClick = { currentTab = TopTab.SETTINGS },
-                    icon = { Icon(Icons.Rounded.Settings, contentDescription = "Settings", modifier = Modifier.size(22.dp)) },
-                    label = { Text(TopTab.SETTINGS.label, style = MaterialTheme.typography.labelMedium) },
-                )
-            }
+    // Layered predictive Back handling across inline card bloom, universal search, archive, and tabs
+    BackHandler(
+        enabled = expandedNoticeId != null ||
+            (currentTab == SunehaDockTab.HOME && (uiState.isSearchOpen || uiState.isArchiveOpen)) ||
+            currentTab != SunehaDockTab.HOME,
+    ) {
+        when {
+            expandedNoticeId != null -> expandedNoticeId = null
+            currentTab == SunehaDockTab.HOME && uiState.isSearchOpen -> vm.toggleSearch()
+            currentTab == SunehaDockTab.HOME && uiState.isArchiveOpen -> vm.closeArchive()
+            currentTab != SunehaDockTab.HOME -> currentTab = SunehaDockTab.HOME
+        }
+    }
+
+    val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val bottomDockPadding = navBarBottom + 76.dp
+
+    NotificationsInboxSheet(
+        visible = isInboxOpen,
+        notices = uiState.notices,
+        readNoticeIds = prefs.readNoticeIds,
+        reminderTargets = prefs.reminderTargets.values,
+        onDismiss = { isInboxOpen = false },
+        onMarkAllRead = vm::markAllNoticesRead,
+        onOpenNotice = { notice ->
+            vm.markNoticeRead(notice.id)
+            isInboxOpen = false
+            activeNoticeId = notice.id
         },
-    ) { contentPadding ->
+    )
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(SunehaDesign.colors.canvas),
+    ) {
         when (currentTab) {
-            TopTab.HOME -> HomeScreen(
+            SunehaDockTab.HOME -> HomeScreen(
                 uiState = uiState,
                 prefs = prefs,
                 isDark = isDark,
+                expandedNoticeId = expandedNoticeId,
+                onToggleExpand = toggleExpandAction,
                 onSelectFilter = vm::selectFilter,
+                onSelectPortal = vm::selectPortal,
                 onToggleSearch = vm::toggleSearch,
                 onSearchQueryChange = vm::updateSearchQuery,
+                onOpenInbox = { isInboxOpen = true },
+                onOpenOpenForms = {
+                    expandedNoticeId = null
+                    vm.openArchive(initialFilter = "open")
+                },
+                onOpenArchive = {
+                    expandedNoticeId = null
+                    val nextFilter = if (uiState.selectedFilter == "open") "all" else null
+                    vm.openArchive(initialFilter = nextFilter)
+                },
+                onCloseArchive = {
+                    expandedNoticeId = null
+                    vm.closeArchive()
+                },
+                onJumpToDates = {
+                    expandedNoticeId = null
+                    currentTab = SunehaDockTab.DATES
+                },
                 onRefresh = { vm.refresh(showRefreshIndicator = true) },
                 onLoadMore = vm::loadMoreNotices,
-                onOpenNotice = { activeNoticeId = it.id },
-                contentPadding = contentPadding,
+                onOpenPdf = openPdfAction,
+                onToggleBookmark = toggleBookmarkAction,
+                onToggleReminder = toggleReminderAction,
+                onOpenFullDetail = openFullDetailAction,
+                onTagClick = tagClickAction,
+                bottomDockPadding = bottomDockPadding,
                 listState = homeListState,
             )
-            TopTab.DATES -> DeadlinesScreen(
+
+            SunehaDockTab.DATES -> DeadlinesScreen(
                 uiState = uiState,
                 prefs = prefs,
                 isDark = isDark,
-                onOpenNotice = { activeNoticeId = it.id },
-                contentPadding = contentPadding,
+                expandedNoticeId = expandedNoticeId,
+                onToggleExpand = toggleExpandAction,
+                onToggleSearch = {
+                    expandedNoticeId = null
+                    currentTab = SunehaDockTab.HOME
+                    if (!uiState.isSearchOpen) vm.toggleSearch()
+                },
+                onOpenInbox = { isInboxOpen = true },
+                onOpenPdf = openPdfAction,
+                onToggleBookmark = toggleBookmarkAction,
+                onToggleReminder = toggleReminderAction,
+                onOpenFullDetail = openFullDetailAction,
+                onTagClick = tagClickAction,
+                bottomDockPadding = bottomDockPadding,
             )
-            TopTab.SETTINGS -> SettingsScreen(
+
+            SunehaDockTab.SAVED -> SavedScreen(
+                uiState = uiState,
+                prefs = prefs,
+                isDark = isDark,
+                expandedNoticeId = expandedNoticeId,
+                onToggleExpand = toggleExpandAction,
+                onOpenInbox = { isInboxOpen = true },
+                onOpenPdf = openPdfAction,
+                onToggleBookmark = toggleBookmarkAction,
+                onToggleReminder = toggleReminderAction,
+                onOpenFullDetail = openFullDetailAction,
+                onTagClick = tagClickAction,
+                bottomDockPadding = bottomDockPadding,
+            )
+
+            SunehaDockTab.SETTINGS -> SettingsScreen(
                 uiState = uiState,
                 prefs = prefs,
                 onSetThemeMode = vm::setThemeMode,
@@ -360,9 +453,27 @@ private fun SunehaAppShell(
                 onSetAmoledBlack = vm::setAmoledBlack,
                 onSetNotificationsEnabled = vm::setNotificationsEnabled,
                 onToggleAlertCategory = vm::toggleAlertCategory,
-                onClearCache = vm::clearPdfCache,
-                contentPadding = contentPadding,
+                onClearCache = {
+                    vm.clearPdfCache()
+                    vm.showFloatingToast("Cleared cached PDFs")
+                },
+                bottomDockPadding = bottomDockPadding,
             )
         }
+
+        FloatingNavDock(
+            selectedTab = currentTab,
+            savedCount = prefs.bookmarkedIds.size,
+            onSelectTab = { nextTab ->
+                if (nextTab != currentTab) {
+                    expandedNoticeId = null
+                    currentTab = nextTab
+                } else if (nextTab == SunehaDockTab.HOME && uiState.isArchiveOpen) {
+                    vm.closeArchive()
+                }
+            },
+            toastMessage = uiState.toastMessage,
+            modifier = Modifier.align(Alignment.BottomCenter),
+        )
     }
 }

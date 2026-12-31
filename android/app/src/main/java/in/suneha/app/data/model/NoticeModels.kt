@@ -2,6 +2,7 @@ package `in`.suneha.app.data.model
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import java.util.Locale
 
 @Serializable
 data class NoticesResponse(
@@ -53,7 +54,52 @@ data class NoticeItem(
     @SerialName("pdf_is_scanned") val pdfIsScanned: Boolean = false,
     @SerialName("discovered_at") val discoveredAt: String = "",
     @SerialName("updated_at") val updatedAt: String = "",
+) {
+    val sourceTag: String
+        get() = siteKey.trim().uppercase(Locale.ROOT).ifEmpty { "NOTICE" }
+
+    val displayTitle: String
+        get() = stripLeadingSitePrefix(notificationTitle, siteKey)
+}
+
+private val LEADING_GRAMMAR_VERBS = setOf(
+    "has", "have", "had", "is", "are", "was", "were", "will",
+    "invites", "notifies", "announces", "released", "issued",
+    "postponed", "extended", "published", "conducts",
 )
+
+/**
+ * Strips redundant leading board/portal prefix (e.g. "JKSSB: ", "JKSSB - ", "JKSSB ")
+ * when the portal is already shown as a dedicated [NoticeItem.sourceTag] badge,
+ * while preserving natural sentences such as "JKSSB has postponed...".
+ */
+fun stripLeadingSitePrefix(title: String, siteKey: String): String {
+    val trimmed = title.trim()
+    val cleanSite = siteKey.trim()
+    if (trimmed.isEmpty() || cleanSite.isEmpty()) return trimmed
+
+    val escaped = Regex.escape(cleanSite)
+    val explicitDelimRegex = Regex("^$escaped\\s*[:\\-–—•|]\\s*(.+)$", RegexOption.IGNORE_CASE)
+    explicitDelimRegex.matchEntire(trimmed)?.groupValues?.getOrNull(1)?.trim()?.let { rest ->
+        if (rest.isNotEmpty()) {
+            return rest.replaceFirstChar { ch ->
+                if (ch.isLowerCase()) ch.titlecase(Locale.ROOT) else ch.toString()
+            }
+        }
+    }
+
+    val spacePrefixRegex = Regex("^$escaped\\s+(.+)$", RegexOption.IGNORE_CASE)
+    spacePrefixRegex.matchEntire(trimmed)?.groupValues?.getOrNull(1)?.trim()?.let { rest ->
+        val firstWord = rest.substringBefore(' ').lowercase(Locale.ROOT)
+        if (rest.isNotEmpty() && firstWord !in LEADING_GRAMMAR_VERBS) {
+            return rest.replaceFirstChar { ch ->
+                if (ch.isLowerCase()) ch.titlecase(Locale.ROOT) else ch.toString()
+            }
+        }
+    }
+
+    return trimmed
+}
 
 @Serializable
 data class SourcesResponse(

@@ -9,6 +9,7 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
@@ -16,122 +17,119 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import `in`.suneha.app.data.store.ThemeMode
 
-// Balanced Material 3 typography scale matching BakaSU's readable proportions
+// Mobile UI typography hierarchy calibrated to @adriankuleszo's mobile font-size standards
 private val SunehaTypography = Typography(
+    // Slide 02: Large Page Title & Hero Bento Numerals (24-28sp Medium-Bold)
     headlineMedium = TextStyle(
         fontWeight = FontWeight.Bold,
         fontSize = 26.sp,
-        lineHeight = 32.sp,
-        letterSpacing = 0.sp,
+        lineHeight = 31.sp,
+        letterSpacing = (-0.5).sp,
+        fontFeatureSettings = "tnum",
     ),
     headlineSmall = TextStyle(
         fontWeight = FontWeight.Bold,
-        fontSize = 24.sp,
-        lineHeight = 30.sp,
-        letterSpacing = 0.sp,
+        fontSize = 22.sp,
+        lineHeight = 27.sp,
+        letterSpacing = (-0.3).sp,
+        fontFeatureSettings = "tnum",
     ),
+    // Slide 03: Centered Toolbar & Modal Title (15-17sp Medium-SemiBold)
     titleLarge = TextStyle(
         fontWeight = FontWeight.SemiBold,
-        fontSize = 20.sp,
-        lineHeight = 26.sp,
-        letterSpacing = 0.sp,
+        fontSize = 17.sp,
+        lineHeight = 22.sp,
+        letterSpacing = (-0.15).sp,
     ),
+    // Section Headers (16sp SemiBold)
     titleMedium = TextStyle(
-        fontWeight = FontWeight.Medium,
-        fontSize = 15.5.sp,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 16.sp,
         lineHeight = 21.sp,
-        letterSpacing = 0.1.sp,
+        letterSpacing = (-0.1).sp,
     ),
+    // Slide 05: List View Item Main Title (14-15sp SemiBold)
     titleSmall = TextStyle(
-        fontWeight = FontWeight.Medium,
-        fontSize = 14.sp,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 14.5.sp,
         lineHeight = 19.5.sp,
-        letterSpacing = 0.1.sp,
+        letterSpacing = (-0.05).sp,
     ),
+    // Slide 04: Primary Body Copy (14-16sp Regular-Medium)
     bodyLarge = TextStyle(
         fontWeight = FontWeight.Normal,
         fontSize = 15.sp,
-        lineHeight = 22.sp,
-        letterSpacing = 0.15.sp,
+        lineHeight = 21.5.sp,
+        letterSpacing = 0.sp,
     ),
     bodyMedium = TextStyle(
         fontWeight = FontWeight.Normal,
         fontSize = 14.sp,
-        lineHeight = 20.sp,
-        letterSpacing = 0.2.sp,
+        lineHeight = 19.5.sp,
+        letterSpacing = 0.sp,
     ),
+    // Slide 05: List View Item Secondary Metadata (12-13sp Regular, tabular numerals)
     bodySmall = TextStyle(
         fontWeight = FontWeight.Normal,
         fontSize = 12.5.sp,
-        lineHeight = 17.5.sp,
-        letterSpacing = 0.25.sp,
+        lineHeight = 17.sp,
+        letterSpacing = 0.sp,
+        fontFeatureSettings = "tnum",
     ),
+    // Slide 08: Primary Button Text (15-17sp Medium-Bold)
     labelLarge = TextStyle(
-        fontWeight = FontWeight.Medium,
-        fontSize = 13.5.sp,
-        lineHeight = 18.sp,
-        letterSpacing = 0.1.sp,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 15.sp,
+        lineHeight = 20.sp,
+        letterSpacing = 0.sp,
+        fontFeatureSettings = "tnum",
     ),
+    // Compact Segment & Action Pill Text (12.5sp Medium)
     labelMedium = TextStyle(
         fontWeight = FontWeight.Medium,
-        fontSize = 12.sp,
-        lineHeight = 16.sp,
-        letterSpacing = 0.3.sp,
+        fontSize = 12.5.sp,
+        lineHeight = 16.5.sp,
+        letterSpacing = 0.sp,
+        fontFeatureSettings = "tnum",
     ),
+    // Slide 06 & 07: Tertiary Captions, Source Tags & Tab Labels (11-12sp floor)
     labelSmall = TextStyle(
         fontWeight = FontWeight.Medium,
-        fontSize = 11.sp,
+        fontSize = 11.5.sp,
         lineHeight = 15.sp,
-        letterSpacing = 0.35.sp,
+        letterSpacing = 0.sp,
+        fontFeatureSettings = "tnum",
     ),
 )
 
-private val FallbackDarkColors = darkColorScheme(
-    primary = Color(0xFFB7F34D),
-    onPrimary = Color(0xFF142000),
-    primaryContainer = Color(0xFF283B0B),
-    onPrimaryContainer = Color(0xFFD7FF8E),
-    secondary = Color(0xFFAE8CFF),
-    onSecondary = Color(0xFF1D0D45),
-    secondaryContainer = Color(0xFF2B1F4D),
-    onSecondaryContainer = Color(0xFFE5DAFF),
-    tertiary = Color(0xFF64B5F6),
-    onTertiary = Color(0xFF00213D),
-    background = Color(0xFF0C0E11),
-    onBackground = Color(0xFFF2F4F7),
-    surface = Color(0xFF0C0E11),
-    onSurface = Color(0xFFF2F4F7),
-    surfaceVariant = Color(0xFF1B1E24),
-    onSurfaceVariant = Color(0xFFB0B7C3),
-    surfaceContainerLowest = Color(0xFF07080A),
-    surfaceContainerLow = Color(0xFF121418),
-    surfaceContainer = Color(0xFF181B20),
-    surfaceContainerHigh = Color(0xFF21252C),
-    surfaceContainerHighest = Color(0xFF2A2F38),
-    outline = Color(0xFF3A404B),
-    outlineVariant = Color(0xFF252932),
+private val AirformFallbackDark = darkColorScheme(
+    primary = Color(0xFFB8B5FF),
+    onPrimary = Color(0xFF191366),
+    primaryContainer = Color(0xFF2C2778),
+    onPrimaryContainer = Color(0xFFE5E3FF),
+    secondary = Color(0xFF8FD8B5),
+    onSecondary = Color(0xFF073521),
+    secondaryContainer = Color(0xFF163828),
+    onSecondaryContainer = Color(0xFFD2F7E3),
+    tertiary = Color(0xFF78BDFE),
+    onTertiary = Color(0xFF072748),
+    tertiaryContainer = Color(0xFF173427),
+    onTertiaryContainer = Color(0xFFD9F7E6),
 )
 
-private val FallbackLightColors = lightColorScheme(
-    primary = Color(0xFF3E6800),
+private val AirformFallbackLight = lightColorScheme(
+    primary = Color(0xFF3F37C9),
     onPrimary = Color(0xFFFFFFFF),
-    primaryContainer = Color(0xFFCBFA74),
-    onPrimaryContainer = Color(0xFF102000),
-    secondary = Color(0xFF5D3FD3),
+    primaryContainer = Color(0xFFE5E4FF),
+    onPrimaryContainer = Color(0xFF17115E),
+    secondary = Color(0xFF156D43),
     onSecondary = Color(0xFFFFFFFF),
-    secondaryContainer = Color(0xFFE8DDFF),
-    onSecondaryContainer = Color(0xFF1B0062),
-    tertiary = Color(0xFF0D5DA6),
+    secondaryContainer = Color(0xFFDCF6E6),
+    onSecondaryContainer = Color(0xFF072E1B),
+    tertiary = Color(0xFF0F5CA8),
     onTertiary = Color(0xFFFFFFFF),
-    background = Color(0xFFF7F8FA),
-    onBackground = Color(0xFF141619),
-    surface = Color(0xFFF7F8FA),
-    onSurface = Color(0xFF141619),
-    surfaceVariant = Color(0xFFE6E9EF),
-    onSurfaceVariant = Color(0xFF4B525E),
-    surfaceContainerLow = Color(0xFFFFFFFF),
-    surfaceContainer = Color(0xFFF0F2F6),
-    surfaceContainerHigh = Color(0xFFE8EBF1),
+    tertiaryContainer = Color(0xFFE5F3D8),
+    onTertiaryContainer = Color(0xFF172C0B),
 )
 
 @Composable
@@ -148,31 +146,46 @@ fun SunehaTheme(
     }
 
     val context = LocalContext.current
-    val baseScheme = when {
+    val accentScheme = when {
         dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
             if (isDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         }
-        isDark -> FallbackDarkColors
-        else -> FallbackLightColors
+        isDark -> AirformFallbackDark
+        else -> AirformFallbackLight
     }
 
-    val colorScheme = if (isDark && amoledBlack) {
-        baseScheme.copy(
-            background = Color.Black,
-            surface = Color.Black,
-            surfaceContainerLowest = Color.Black,
-            surfaceContainerLow = Color(0xFF111216),
-            surfaceContainer = Color(0xFF17191E),
-            surfaceContainerHigh = Color(0xFF20232A),
-            surfaceContainerHighest = Color(0xFF292D36),
-        )
-    } else {
-        baseScheme
-    }
-
-    MaterialTheme(
-        colorScheme = colorScheme,
-        typography = SunehaTypography,
-        content = content,
+    val sunehaColors = buildSunehaColors(
+        isDark = isDark,
+        amoledBlack = amoledBlack,
+        dynamicPrimary = accentScheme.primary,
+        dynamicOnPrimary = accentScheme.onPrimary,
+        dynamicPrimaryContainer = accentScheme.primaryContainer,
+        dynamicOnPrimaryContainer = accentScheme.onPrimaryContainer,
+        dynamicTertiaryContainer = accentScheme.tertiaryContainer,
     )
+
+    // Keep architectural neutral canvases clean while letting Material You drive primary/selection roles
+    val materialScheme = accentScheme.copy(
+        background = sunehaColors.canvas,
+        onBackground = sunehaColors.ink,
+        surface = sunehaColors.canvas,
+        onSurface = sunehaColors.ink,
+        surfaceVariant = sunehaColors.subtle,
+        onSurfaceVariant = sunehaColors.secondaryInk,
+        surfaceContainerLowest = sunehaColors.canvas,
+        surfaceContainerLow = sunehaColors.elevated,
+        surfaceContainer = sunehaColors.elevated,
+        surfaceContainerHigh = sunehaColors.subtle,
+        surfaceContainerHighest = sunehaColors.subtle,
+        outline = sunehaColors.hairline,
+        outlineVariant = sunehaColors.hairline,
+    )
+
+    CompositionLocalProvider(LocalSunehaColors provides sunehaColors) {
+        MaterialTheme(
+            colorScheme = materialScheme,
+            typography = SunehaTypography,
+            content = content,
+        )
+    }
 }
