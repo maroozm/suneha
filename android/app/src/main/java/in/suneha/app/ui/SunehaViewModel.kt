@@ -740,6 +740,10 @@ class SunehaViewModel(
         }
     }
 
+    fun setUserName(name: String) {
+        viewModelScope.launch { settingsStore.setUserName(name) }
+    }
+
     fun setThemeMode(mode: ThemeMode) {
         viewModelScope.launch { settingsStore.setThemeMode(mode) }
     }
@@ -757,7 +761,7 @@ class SunehaViewModel(
         FcmTopicManager.syncSubscriptions(
             context = getApplication(),
             notificationsEnabled = updated.notificationsEnabled,
-            enabledCategories = updated.enabledAlertCategories,
+            enabledCategories = FcmTopicManager.ALL_CATEGORIES.toSet(),
             knownSites = updated.knownAlertSites,
             mutedSites = updated.mutedAlertSites,
         )
@@ -770,16 +774,17 @@ class SunehaViewModel(
         }
     }
 
-    fun completeOnboarding(notificationsEnabled: Boolean) {
+    fun completeOnboarding(
+        notificationsEnabled: Boolean,
+        userName: String = "",
+        mutedSites: Set<String>? = null,
+    ) {
         viewModelScope.launch {
-            settingsStore.completeOnboarding(notificationsEnabled)
-            syncFcmSubscriptions()
-        }
-    }
-
-    fun toggleAlertCategory(category: String) {
-        viewModelScope.launch {
-            settingsStore.toggleAlertCategory(category)
+            settingsStore.completeOnboarding(
+                notificationsEnabled = notificationsEnabled,
+                userName = userName,
+                mutedSites = mutedSites,
+            )
             syncFcmSubscriptions()
         }
     }

@@ -8,13 +8,13 @@ import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -34,11 +34,15 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -51,6 +55,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -58,10 +63,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -72,47 +83,44 @@ import `in`.suneha.app.BuildConfig
 import `in`.suneha.app.data.model.OfficialSource
 import `in`.suneha.app.data.store.ThemeMode
 import `in`.suneha.app.data.store.UserPreferences
-import `in`.suneha.app.notifications.FcmTopicManager
 import `in`.suneha.app.notifications.hasNotificationPermission
 import `in`.suneha.app.notifications.openAppNotificationSettings
 import `in`.suneha.app.ui.SunehaUiState
+import `in`.suneha.app.ui.components.MaterialYouWebsiteButton
+import `in`.suneha.app.ui.components.PortalCatalog
 import `in`.suneha.app.ui.theme.SunehaDesign
 import java.util.Locale
 
-private val ALERT_CATEGORIES = listOf(
-    "advertisement" to "New Advertisements",
-    "date_extension" to "Deadline Extensions",
-    "selection_list" to "Selection Lists",
-    "waiting_list" to "Waiting Lists",
-    "result" to "Results",
-    "exam_update" to "Exam Dates & Postponements",
-    "admit_card" to "Admit Cards",
-    "dv_notice" to "Document Verification (DV)",
-    "answer_key" to "Answer Keys",
-    "syllabus" to "Syllabi",
-    "general" to "General Notices",
-)
-
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     uiState: SunehaUiState,
     prefs: UserPreferences,
+    onSetUserName: (String) -> Unit,
     onSetThemeMode: (ThemeMode) -> Unit,
     onSetDynamicColor: (Boolean) -> Unit,
     onSetAmoledBlack: (Boolean) -> Unit,
     onSetNotificationsEnabled: (Boolean) -> Unit,
-    onToggleAlertCategory: (String) -> Unit,
     onToggleAlertSite: (String) -> Unit = {},
+    onReplayIntro: () -> Unit = {},
     onClearCache: () -> Unit,
     contentPadding: PaddingValues = PaddingValues(0.dp),
     bottomDockPadding: Dp = 0.dp,
 ) {
     val colors = SunehaDesign.colors
     val context = LocalContext.current
+    val focusManager = LocalFocusManager.current
     val lifecycleOwner = LocalLifecycleOwner.current
     var osNotificationsAllowed by remember {
         mutableStateOf(hasNotificationPermission(context))
+    }
+
+    var nameDraft by remember { mutableStateOf(prefs.userName) }
+    var isNameFocused by remember { mutableStateOf(false) }
+
+    LaunchedEffect(prefs.userName) {
+        if (!isNameFocused && nameDraft != prefs.userName) {
+            nameDraft = prefs.userName
+        }
     }
 
     DisposableEffect(lifecycleOwner, context) {
@@ -144,6 +152,20 @@ fun SettingsScreen(
 
     val notificationsActive = prefs.notificationsEnabled && osNotificationsAllowed
 
+    val availablePortals = remember(
+        uiState.sources,
+        uiState.notices,
+        prefs.knownAlertSites,
+        prefs.mutedAlertSites,
+    ) {
+        PortalCatalog.resolvePortals(
+            sources = uiState.sources,
+            extraSiteKeys = uiState.notices.map { it.siteKey } +
+                prefs.knownAlertSites +
+                prefs.mutedAlertSites,
+        )
+    }
+
     val topBarInsets = WindowInsets.statusBars
         .union(WindowInsets.displayCutout.only(WindowInsetsSides.Top))
     val horizontalInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)
@@ -161,6 +183,7 @@ fun SettingsScreen(
                 .windowInsetsPadding(topBarInsets)
                 .padding(horizontal = 16.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Text(
                 text = "Settings",
@@ -168,6 +191,22 @@ fun SettingsScreen(
                 fontWeight = FontWeight.Bold,
                 color = colors.ink,
             )
+            Surface(
+                shape = CircleShape,
+                color = colors.subtle,
+                border = BorderStroke(1.dp, colors.hairline),
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .clickable(onClick = onReplayIntro),
+            ) {
+                Text(
+                    text = "App Intro",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colors.secondaryInk,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                )
+            }
         }
 
         LazyColumn(
@@ -180,67 +219,91 @@ fun SettingsScreen(
             ),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            // Appearance Card
-            item(key = "appearance") {
-                SettingsCard(title = "Appearance", icon = Icons.Rounded.Palette) {
-                    Row(
+            // 1) Greeting / Display Name Card
+            item(key = "profile") {
+                val borderColor by animateColorAsState(
+                    targetValue = if (isNameFocused) colors.selectedBg else colors.hairline,
+                    animationSpec = tween(180),
+                    label = "settingsNameBorder",
+                )
+                val cleanDraft = UserPreferences.sanitizeUserName(nameDraft)
+                SettingsCard(title = "Your Name", icon = Icons.Rounded.Person) {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = colors.subtle,
+                        border = BorderStroke(if (isNameFocused) 1.5.dp else 1.dp, borderColor),
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        ThemeMode.entries.forEach { mode ->
-                            val selected = prefs.themeMode == mode
-                            Surface(
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            BasicTextField(
+                                value = nameDraft,
+                                onValueChange = { raw ->
+                                    if (raw.length <= 32) {
+                                        val cleaned = raw.replace('\n', ' ')
+                                        nameDraft = cleaned
+                                        onSetUserName(cleaned)
+                                    }
+                                },
+                                singleLine = true,
+                                textStyle = MaterialTheme.typography.bodyLarge.copy(
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = colors.ink,
+                                ),
+                                cursorBrush = SolidColor(colors.selectedBg),
+                                keyboardOptions = KeyboardOptions(
+                                    capitalization = KeyboardCapitalization.Words,
+                                    imeAction = ImeAction.Done,
+                                ),
+                                keyboardActions = KeyboardActions(
+                                    onDone = {
+                                        focusManager.clearFocus()
+                                        onSetUserName(nameDraft)
+                                    },
+                                ),
                                 modifier = Modifier
                                     .weight(1f)
-                                    .clip(CircleShape)
-                                    .clickable { onSetThemeMode(mode) },
-                                shape = CircleShape,
-                                color = if (selected) colors.selectedBg else colors.subtle,
-                                border = if (selected) null else BorderStroke(1.dp, colors.hairline),
-                            ) {
+                                    .onFocusChanged { isNameFocused = it.isFocused },
+                                decorationBox = { innerTextField ->
+                                    if (nameDraft.isEmpty()) {
+                                        Text(
+                                            text = "Shown below Suneha on Home",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = colors.mutedInk,
+                                        )
+                                    }
+                                    innerTextField()
+                                },
+                            )
+                            if (cleanDraft.isNotEmpty()) {
                                 Text(
-                                    text = mode.name.lowercase(Locale.ROOT).replaceFirstChar { it.uppercase() },
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                    color = if (selected) colors.selectedInk else colors.ink,
-                                    modifier = Modifier.padding(vertical = 9.dp),
-                                    textAlign = TextAlign.Center,
+                                    text = "Hi, $cleanDraft",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    color = colors.secondaryInk,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                             }
                         }
                     }
-
-                    Spacer(Modifier.height(12.dp))
-
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                        ToggleRow(
-                            title = "Material You Selection Accent",
-                            subtitle = "Color active tabs, pills & switches from your wallpaper",
-                            checked = prefs.dynamicColor,
-                            onCheckedChange = onSetDynamicColor,
-                        )
-                        HorizontalDivider(color = colors.hairline)
-                    }
-
-                    ToggleRow(
-                        title = "AMOLED Pure Black",
-                        subtitle = "Pitch-black canvas in dark mode",
-                        checked = prefs.amoledBlack,
-                        onCheckedChange = onSetAmoledBlack,
-                    )
                 }
             }
 
-            // Notifications Card
-            item(key = "alerts") {
-                val fcmActive = remember(context) { FcmTopicManager.isFcmAvailable(context) }
-                SettingsCard(title = "Alerts & Categories", icon = Icons.Rounded.NotificationsActive) {
+            // 2) Website Subscriptions Card (Clean Material You website buttons, zero category/FCM clutter)
+            item(key = "subscriptions") {
+                SettingsCard(title = "Subscribed Websites", icon = Icons.Rounded.NotificationsActive) {
                     ToggleRow(
-                        title = if (fcmActive) "Instant Push Alerts" else "Background Notice Alerts",
-                        subtitle = when {
-                            !osNotificationsAllowed -> "Disabled in Android system settings"
-                            fcmActive -> "Real-time FCM topic alerts • 6h background fallback"
-                            else -> "Checks for new portal updates every 30 min"
+                        title = "Notice Alerts",
+                        subtitle = if (osNotificationsAllowed) {
+                            "Choose which websites you want alerts from"
+                        } else {
+                            "Disabled in Android system settings"
                         },
                         checked = notificationsActive,
                         onCheckedChange = { enable ->
@@ -277,84 +340,76 @@ fun SettingsScreen(
                         }
                     }
 
-                    if (notificationsActive) {
-                        val availableSites = remember(
-                            uiState.sources,
-                            uiState.notices,
-                            prefs.knownAlertSites,
-                            prefs.mutedAlertSites,
-                        ) {
-                            (
-                                uiState.sources.map { it.siteKey } +
-                                    uiState.notices.map { it.siteKey } +
-                                    prefs.knownAlertSites +
-                                    prefs.mutedAlertSites +
-                                    FcmTopicManager.DEFAULT_SITE_KEY
-                                )
-                                .map { it.trim().lowercase(Locale.ROOT) }
-                                .filter { it.isNotEmpty() }
-                                .distinct()
-                                .sortedWith(
-                                    compareBy<String> { it != FcmTopicManager.DEFAULT_SITE_KEY }
-                                        .thenBy { it },
-                                )
-                        }
-
-                        HorizontalDivider(color = colors.hairline)
-                        Spacer(Modifier.height(10.dp))
-                        Text(
-                            text = "Official Portals",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.SemiBold,
-                            color = colors.ink,
-                        )
-                        Text(
-                            text = "New portals deliver instant pushes automatically — tap a portal to mute or unmute it",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.secondaryInk,
-                        )
-                        Spacer(Modifier.height(10.dp))
-                        FlowRow(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            availableSites.forEach { siteKey ->
-                                val siteEnabled = siteKey !in prefs.mutedAlertSites
-                                Surface(
-                                    modifier = Modifier
-                                        .clip(CircleShape)
-                                        .clickable { onToggleAlertSite(siteKey) },
-                                    shape = CircleShape,
-                                    color = if (siteEnabled) colors.selectedBg else colors.subtle,
-                                    border = if (siteEnabled) null else BorderStroke(1.dp, colors.hairline),
-                                ) {
-                                    Text(
-                                        text = siteKey.uppercase(Locale.ROOT),
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = if (siteEnabled) FontWeight.SemiBold else FontWeight.Medium,
-                                        color = if (siteEnabled) colors.selectedInk else colors.secondaryInk,
-                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
-                                    )
-                                }
-                            }
-                        }
-                        Spacer(Modifier.height(10.dp))
-
-                        ALERT_CATEGORIES.forEach { (key, label) ->
-                            HorizontalDivider(color = colors.hairline)
-                            ToggleRow(
-                                title = label,
-                                subtitle = null,
-                                checked = key in prefs.enabledAlertCategories,
-                                onCheckedChange = { onToggleAlertCategory(key) },
+                    Spacer(Modifier.height(10.dp))
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        availablePortals.forEach { portal ->
+                            MaterialYouWebsiteButton(
+                                portal = portal,
+                                subscribed = portal.siteKey !in prefs.mutedAlertSites,
+                                enabled = notificationsActive,
+                                compact = false,
+                                onClick = { onToggleAlertSite(portal.siteKey) },
                             )
                         }
                     }
                 }
             }
 
-            // Offline PDF Cache Card
+            // 3) Appearance Card
+            item(key = "appearance") {
+                SettingsCard(title = "Appearance", icon = Icons.Rounded.Palette) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        ThemeMode.entries.forEach { mode ->
+                            val selected = prefs.themeMode == mode
+                            Surface(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(CircleShape)
+                                    .clickable { onSetThemeMode(mode) },
+                                shape = CircleShape,
+                                color = if (selected) colors.selectedBg else colors.subtle,
+                                border = if (selected) null else BorderStroke(1.dp, colors.hairline),
+                            ) {
+                                Text(
+                                    text = mode.name.lowercase(Locale.ROOT).replaceFirstChar { it.uppercase() },
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = if (selected) colors.selectedInk else colors.ink,
+                                    modifier = Modifier.padding(vertical = 9.dp),
+                                    textAlign = TextAlign.Center,
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(12.dp))
+
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        ToggleRow(
+                            title = "Material You Selection Accent",
+                            subtitle = "Color active buttons, tabs & switches from your wallpaper",
+                            checked = prefs.dynamicColor,
+                            onCheckedChange = onSetDynamicColor,
+                        )
+                        HorizontalDivider(color = colors.hairline)
+                    }
+
+                    ToggleRow(
+                        title = "AMOLED Pure Black",
+                        subtitle = "Pitch-black canvas in dark mode",
+                        checked = prefs.amoledBlack,
+                        onCheckedChange = onSetAmoledBlack,
+                    )
+                }
+            }
+
+            // 4) Offline PDF Cache Card
             item(key = "storage") {
                 val sizeMb = String.format(
                     Locale.US,
@@ -387,18 +442,18 @@ fun SettingsScreen(
                 }
             }
 
-            // Official Sources & Google Play Disclaimer Card
+            // 5) Official Sources & Google Play Disclaimer Card
             item(key = "disclaimer") {
                 SettingsCard(title = "Official Sources & Disclaimer", icon = Icons.Rounded.Shield) {
                     Text(
-                        text = "Suneha is an independent community app and does NOT represent, nor is it affiliated with or endorsed by JKSSB, JKPSC, or any government entity.",
+                        text = "Suneha is an independent community app and does NOT represent, nor is it affiliated with or endorsed by JKSSB, JKPSC, or any government or university entity.",
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.Medium,
                         color = colors.ink,
                     )
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        text = "All notices and PDFs are sourced from publicly available official government portals. Always verify dates and eligibility against the original official PDF.",
+                        text = "All notices and PDFs are sourced from publicly available official portals. Always verify dates and eligibility against the original official PDF.",
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.secondaryInk,
                     )
@@ -419,10 +474,10 @@ fun SettingsScreen(
                                 sourceUrl = "https://jkssb.nic.in/Advertisement.html",
                             ),
                             OfficialSource(
-                                id = "jkpsc_whatsnew",
+                                id = "jkpsc_home",
                                 siteKey = "jkpsc",
-                                displayName = "JKPSC — What's New & Notifications",
-                                sourceUrl = "https://jkpsc.nic.in/",
+                                displayName = "JKPSC — Official Portal",
+                                sourceUrl = "https://jkpsc.nic.in",
                             ),
                         )
                     }

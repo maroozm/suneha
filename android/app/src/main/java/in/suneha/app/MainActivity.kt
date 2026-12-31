@@ -50,8 +50,8 @@ import `in`.suneha.app.notifications.NotificationHelper
 import `in`.suneha.app.ui.SunehaViewModel
 import `in`.suneha.app.ui.components.FloatingNavDock
 import `in`.suneha.app.ui.components.NotificationsInboxSheet
-import `in`.suneha.app.ui.components.OnboardingDialog
 import `in`.suneha.app.ui.components.SunehaDockTab
+import `in`.suneha.app.ui.screens.AppIntroScreen
 import `in`.suneha.app.ui.screens.DeadlinesScreen
 import `in`.suneha.app.ui.screens.DetailScreen
 import `in`.suneha.app.ui.screens.HomeScreen
@@ -140,11 +140,8 @@ private fun SunehaAppShell(
     val prefs by vm.preferences.collectAsStateWithLifecycle()
     val preferencesLoaded by vm.preferencesLoaded.collectAsStateWithLifecycle()
 
-    if (preferencesLoaded && !prefs.hasCompletedOnboarding) {
-        OnboardingDialog(onComplete = vm::completeOnboarding)
-    }
-
     var currentTab by rememberSaveable(stateSaver = DockTabSaver) { mutableStateOf(SunehaDockTab.HOME) }
+    var isIntroPreviewOpen by rememberSaveable { mutableStateOf(false) }
     var expandedNoticeId by rememberSaveable { mutableStateOf<String?>(null) }
     var isInboxOpen by rememberSaveable { mutableStateOf(false) }
     var activeNoticeId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -153,6 +150,38 @@ private fun SunehaAppShell(
     var activePdfIsScanned by rememberSaveable { mutableStateOf(false) }
     // Hoist above early returns so scroll state survives DetailScreen, tab switches, rotation, and process death.
     val homeListState = rememberLazyListState()
+
+    if (!preferencesLoaded) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(SunehaDesign.colors.canvas),
+        )
+        return
+    }
+
+    if (!prefs.hasCompletedOnboarding || isIntroPreviewOpen) {
+        if (isIntroPreviewOpen) {
+            BackHandler { isIntroPreviewOpen = false }
+        }
+        AppIntroScreen(
+            sources = uiState.sources,
+            initialUserName = prefs.userName,
+            initialMutedSites = prefs.mutedAlertSites,
+            knownSites = prefs.knownAlertSites,
+            isReplayPreview = isIntroPreviewOpen,
+            onComplete = { notificationsEnabled, userName, mutedSites ->
+                val effectiveNotifs = if (isIntroPreviewOpen) prefs.notificationsEnabled else notificationsEnabled
+                vm.completeOnboarding(
+                    notificationsEnabled = effectiveNotifs,
+                    userName = userName,
+                    mutedSites = mutedSites,
+                )
+                isIntroPreviewOpen = false
+            },
+        )
+        return
+    }
 
     LaunchedEffect(pendingNoticeId) {
         if (pendingNoticeId != null) {
@@ -448,12 +477,13 @@ private fun SunehaAppShell(
             SunehaDockTab.SETTINGS -> SettingsScreen(
                 uiState = uiState,
                 prefs = prefs,
+                onSetUserName = vm::setUserName,
                 onSetThemeMode = vm::setThemeMode,
                 onSetDynamicColor = vm::setDynamicColor,
                 onSetAmoledBlack = vm::setAmoledBlack,
                 onSetNotificationsEnabled = vm::setNotificationsEnabled,
-                onToggleAlertCategory = vm::toggleAlertCategory,
                 onToggleAlertSite = vm::toggleAlertSite,
+                onReplayIntro = { isIntroPreviewOpen = true },
                 onClearCache = {
                     vm.clearPdfCache()
                     vm.showFloatingToast("Cleared cached PDFs")

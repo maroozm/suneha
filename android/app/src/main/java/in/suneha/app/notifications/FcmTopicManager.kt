@@ -64,7 +64,7 @@ object FcmTopicManager {
 
     fun computeSubscriptionPlan(
         notificationsEnabled: Boolean,
-        enabledCategories: Set<String>,
+        enabledCategories: Set<String> = ALL_CATEGORIES.toSet(),
         knownSites: Set<String> = setOf(DEFAULT_SITE_KEY),
         mutedSites: Set<String> = emptySet(),
     ): TopicSubscriptionPlan {

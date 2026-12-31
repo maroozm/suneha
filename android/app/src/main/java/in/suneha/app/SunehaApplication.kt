@@ -26,7 +26,7 @@ class SunehaApplication : Application() {
             FcmTopicManager.syncSubscriptions(
                 context = this@SunehaApplication,
                 notificationsEnabled = prefs.notificationsEnabled,
-                enabledCategories = prefs.enabledAlertCategories,
+                enabledCategories = FcmTopicManager.ALL_CATEGORIES.toSet(),
                 knownSites = prefs.knownAlertSites,
                 mutedSites = prefs.mutedAlertSites,
             )

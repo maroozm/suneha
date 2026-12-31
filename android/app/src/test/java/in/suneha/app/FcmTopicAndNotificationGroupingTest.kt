@@ -109,4 +109,27 @@ class FcmTopicAndNotificationGroupingTest {
             NotificationHelper.formatNoticeNotificationTitle(notice),
         )
     }
+
+    @Test
+    fun websiteOnlyDefaultPlanSubscribesToAllCategoriesForSubscribedSites() {
+        val allSitesPlan = FcmTopicManager.computeSubscriptionPlan(
+            notificationsEnabled = true,
+            knownSites = setOf("jkssb", "jkpsc"),
+            mutedSites = emptySet(),
+        )
+        assertTrue("all_sites" in allSitesPlan.subscribe)
+        assertTrue("cat_general" in allSitesPlan.subscribe)
+        assertTrue("cat_syllabus" in allSitesPlan.subscribe)
+        assertEquals(1 + FcmTopicManager.ALL_CATEGORIES.size, allSitesPlan.subscribe.size)
+
+        val jkssbOnlyPlan = FcmTopicManager.computeSubscriptionPlan(
+            notificationsEnabled = true,
+            knownSites = setOf("jkssb", "jkpsc"),
+            mutedSites = setOf("jkpsc"),
+        )
+        assertTrue("site_jkssb_general" in jkssbOnlyPlan.subscribe)
+        assertTrue("site_jkssb_advertisement" in jkssbOnlyPlan.subscribe)
+        assertFalse("site_jkpsc_advertisement" in jkssbOnlyPlan.subscribe)
+        assertEquals(FcmTopicManager.ALL_CATEGORIES.size, jkssbOnlyPlan.subscribe.size)
+    }
 }

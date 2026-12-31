@@ -30,7 +30,7 @@ class SunehaMessagingService : FirebaseMessagingService() {
             FcmTopicManager.syncSubscriptions(
                 context = applicationContext,
                 notificationsEnabled = prefs.notificationsEnabled,
-                enabledCategories = prefs.enabledAlertCategories,
+                enabledCategories = FcmTopicManager.ALL_CATEGORIES.toSet(),
                 knownSites = prefs.knownAlertSites,
                 mutedSites = prefs.mutedAlertSites,
                 forceFullSync = true,
@@ -63,10 +63,6 @@ class SunehaMessagingService : FirebaseMessagingService() {
             val prefs = store.preferences.first()
             if (!prefs.notificationsEnabled) {
                 Log.d(TAG, "Ignoring push for notice_id=$noticeId because alerts are disabled")
-                return@launch
-            }
-            if (category !in prefs.enabledAlertCategories) {
-                Log.d(TAG, "Ignoring push for notice_id=$noticeId because category '$category' is disabled")
                 return@launch
             }
             if (siteKey.isNotEmpty() && siteKey in prefs.mutedAlertSites) {
