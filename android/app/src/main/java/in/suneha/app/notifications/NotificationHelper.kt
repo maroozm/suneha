@@ -1,6 +1,7 @@
 package `in`.suneha.app.notifications
 
 import android.Manifest
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -14,6 +15,7 @@ import androidx.core.content.ContextCompat
 import `in`.suneha.app.MainActivity
 import `in`.suneha.app.R
 import `in`.suneha.app.data.model.NoticeItem
+import java.util.Locale
 
 object NotificationHelper {
     const val CHANNEL_ADVERTISEMENTS = "suneha_advertisements"
@@ -21,7 +23,9 @@ object NotificationHelper {
     const val CHANNEL_EXAM_UPDATES = "suneha_exam_updates"
     const val CHANNEL_GENERAL = "suneha_general"
     const val DEFAULT_GROUP_KEY = "in.suneha.app.NOTICE_GROUP"
+    const val PORTAL_GROUP_PREFIX = "in.suneha.app.SITE_"
     const val EXTRA_NOTICE_ID = "notice_id"
+    private const val MAX_NOTICES_PER_PORTAL_BATCH = 8
 
     private val KNOWN_CHANNELS = setOf(
         CHANNEL_ADVERTISEMENTS,
@@ -29,6 +33,37 @@ object NotificationHelper {
         CHANNEL_EXAM_UPDATES,
         CHANNEL_GENERAL,
     )
+
+    fun portalGroupKey(siteKey: String?): String {
+        val clean = siteKey?.trim()?.lowercase(Locale.ROOT)?.takeIf { it.isNotEmpty() } ?: "general"
+        return "$PORTAL_GROUP_PREFIX$clean"
+    }
+
+    fun portalSummaryId(groupKey: String): Int =
+        2000 + (groupKey.hashCode() and 0x7FFF)
+
+    fun resolvePortalLabel(siteKey: String?, groupKey: String? = null): String {
+        val fromSite = siteKey?.trim()?.uppercase(Locale.ROOT)?.takeIf { it.isNotEmpty() && it != "GENERAL" }
+        if (fromSite != null) return fromSite
+        val fromGroup = groupKey
+            ?.takeIf { it.startsWith(PORTAL_GROUP_PREFIX) }
+            ?.removePrefix(PORTAL_GROUP_PREFIX)
+            ?.trim()
+            ?.uppercase(Locale.ROOT)
+            ?.takeIf { it.isNotEmpty() && it != "GENERAL" }
+        return fromGroup ?: "Suneha"
+    }
+
+    fun formatPushFallbackTitle(siteKey: String?): String {
+        val clean = siteKey?.trim()?.uppercase(Locale.ROOT)?.takeIf { it.isNotEmpty() }
+        return if (clean != null) "New $clean Update" else "New Official Update"
+    }
+
+    fun formatNoticeNotificationTitle(notice: NoticeItem): String {
+        val cleanTitle = notice.displayTitle.ifBlank { notice.notificationTitle.trim() }
+        val tag = notice.sourceTag
+        return if (tag.isNotBlank() && tag != "NOTICE") "$tag • $cleanTitle" else cleanTitle
+    }
 
     fun createChannels(context: Context) {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
@@ -103,29 +138,55 @@ object NotificationHelper {
         body: String,
         channelId: String,
         groupKey: String = DEFAULT_GROUP_KEY,
+        siteKey: String = "",
     ) {
         if (!hasNotificationPermission(context)) return
 
         val resolvedChannel = if (channelId in KNOWN_CHANNELS) channelId else CHANNEL_GENERAL
+        val effectiveGroupKey = groupKey
+            .takeIf { it.isNotBlank() && it != DEFAULT_GROUP_KEY }
+            ?: portalGroupKey(siteKey)
         val pendingIntent = buildContentIntent(context, noticeId)
 
         val builder = NotificationCompat.Builder(context, resolvedChannel)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(title)
             .setContentText(body)
-            .setGroup(groupKey)
+            .setGroup(effectiveGroupKey)
+            .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
             .setAutoCancel(true)
             .setContentIntent(pendingIntent)
         if (body.isNotBlank()) {
             builder.setStyle(NotificationCompat.BigTextStyle().bigText(body))
         }
 
-        val manager = NotificationManagerCompat.from(context)
+        val compatManager = NotificationManagerCompat.from(context)
         if (noticeId.isNotEmpty()) {
             // Matches FCM system-tray (tag = notice_id, id = 0) to deduplicate cleanly
-            manager.notify(noticeId, 0, builder.build())
+            compatManager.notify(noticeId, 0, builder.build())
         } else {
-            manager.notify(title.hashCode(), builder.build())
+            compatManager.notify(title.hashCode(), builder.build())
+        }
+
+        // Bundle 2+ active alerts from the same portal under a quiet per-portal GroupSummary
+        val sysManager = context.getSystemService(NotificationManager::class.java) ?: return
+        val activeChildren = sysManager.activeNotifications.count { sbn ->
+            sbn.notification.group == effectiveGroupKey &&
+                (sbn.notification.flags and Notification.FLAG_GROUP_SUMMARY) == 0
+        }
+        if (activeChildren >= 2) {
+            val portalLabel = resolvePortalLabel(siteKey, effectiveGroupKey)
+            val summary = NotificationCompat.Builder(context, resolvedChannel)
+                .setSmallIcon(R.drawable.ic_notification)
+                .setContentTitle("$portalLabel • $activeChildren new updates")
+                .setContentText("Expand to view individual $portalLabel notifications")
+                .setGroup(effectiveGroupKey)
+                .setGroupSummary(true)
+                .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
+                .setAutoCancel(true)
+                .setContentIntent(buildContentIntent(context, ""))
+                .build()
+            compatManager.notify(portalSummaryId(effectiveGroupKey), summary)
         }
     }
 
@@ -133,31 +194,52 @@ object NotificationHelper {
         if (notices.isEmpty() || !hasNotificationPermission(context)) return
 
         val manager = NotificationManagerCompat.from(context)
-        notices.take(5).forEach { notice ->
-            val pendingIntent = buildContentIntent(context, notice.id)
-            val notification = NotificationCompat.Builder(context, channelForCategory(notice.category))
-                .setSmallIcon(R.drawable.ic_notification)
-                .setContentTitle(notice.notificationTitle)
-                .setContentText(notice.oneLineSummary)
-                .setStyle(NotificationCompat.BigTextStyle().bigText(notice.oneLineSummary))
-                .setGroup(DEFAULT_GROUP_KEY)
-                .setAutoCancel(true)
-                .setContentIntent(pendingIntent)
-                .build()
-
-            manager.notify(notice.id, 0, notification)
+        val bySite = notices.groupBy {
+            it.siteKey.trim().lowercase(Locale.ROOT).ifEmpty { "general" }
         }
 
-        if (notices.size > 1) {
-            val summary = NotificationCompat.Builder(context, CHANNEL_ADVERTISEMENTS)
-                .setSmallIcon(R.drawable.ic_notification)
-                .setContentTitle("${notices.size} new JKSSB updates")
-                .setContentText(notices.joinToString(" • ") { it.notificationTitle })
-                .setGroup(DEFAULT_GROUP_KEY)
-                .setGroupSummary(true)
-                .setAutoCancel(true)
-                .build()
-            manager.notify(1001, summary)
+        bySite.forEach { (siteKey, siteNotices) ->
+            val groupKey = portalGroupKey(siteKey)
+            val displayed = siteNotices.take(MAX_NOTICES_PER_PORTAL_BATCH)
+            val hasSummary = displayed.size > 1
+            val alertBehavior = if (hasSummary) {
+                NotificationCompat.GROUP_ALERT_SUMMARY
+            } else {
+                NotificationCompat.GROUP_ALERT_ALL
+            }
+
+            displayed.forEach { notice ->
+                val pendingIntent = buildContentIntent(context, notice.id)
+                val title = formatNoticeNotificationTitle(notice)
+                val notification = NotificationCompat.Builder(context, channelForCategory(notice.category))
+                    .setSmallIcon(R.drawable.ic_notification)
+                    .setContentTitle(title)
+                    .setContentText(notice.oneLineSummary)
+                    .setStyle(NotificationCompat.BigTextStyle().bigText(notice.oneLineSummary))
+                    .setGroup(groupKey)
+                    .setGroupAlertBehavior(alertBehavior)
+                    .setAutoCancel(true)
+                    .setContentIntent(pendingIntent)
+                    .build()
+
+                manager.notify(notice.id, 0, notification)
+            }
+
+            if (hasSummary) {
+                val portalLabel = resolvePortalLabel(siteKey, groupKey)
+                val summaryChannel = channelForCategory(displayed.first().category)
+                val summary = NotificationCompat.Builder(context, summaryChannel)
+                    .setSmallIcon(R.drawable.ic_notification)
+                    .setContentTitle("$portalLabel • ${siteNotices.size} new updates")
+                    .setContentText(displayed.joinToString(" • ") { it.displayTitle })
+                    .setGroup(groupKey)
+                    .setGroupSummary(true)
+                    .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_SUMMARY)
+                    .setAutoCancel(true)
+                    .setContentIntent(buildContentIntent(context, ""))
+                    .build()
+                manager.notify(portalSummaryId(groupKey), summary)
+            }
         }
     }
 
@@ -178,9 +260,7 @@ object NotificationHelper {
         if (!manager.areNotificationsEnabled()) return false
 
         val intent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or
-                Intent.FLAG_ACTIVITY_CLEAR_TOP or
-                Intent.FLAG_ACTIVITY_SINGLE_TOP
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
             putExtra(EXTRA_NOTICE_ID, noticeId)
         }
         val pendingIntent = PendingIntent.getActivity(
@@ -189,13 +269,14 @@ object NotificationHelper {
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
+
         val notification = NotificationCompat.Builder(context, CHANNEL_ADVERTISEMENTS)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
-            .setAutoCancel(true)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setAutoCancel(true)
             .setContentIntent(pendingIntent)
             .build()
 

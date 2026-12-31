@@ -13,6 +13,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -91,6 +93,7 @@ private val ALERT_CATEGORIES = listOf(
     "general" to "General Notices",
 )
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     uiState: SunehaUiState,
@@ -100,6 +103,7 @@ fun SettingsScreen(
     onSetAmoledBlack: (Boolean) -> Unit,
     onSetNotificationsEnabled: (Boolean) -> Unit,
     onToggleAlertCategory: (String) -> Unit,
+    onToggleAlertSite: (String) -> Unit = {},
     onClearCache: () -> Unit,
     contentPadding: PaddingValues = PaddingValues(0.dp),
     bottomDockPadding: Dp = 0.dp,
@@ -274,6 +278,69 @@ fun SettingsScreen(
                     }
 
                     if (notificationsActive) {
+                        val availableSites = remember(
+                            uiState.sources,
+                            uiState.notices,
+                            prefs.knownAlertSites,
+                            prefs.mutedAlertSites,
+                        ) {
+                            (
+                                uiState.sources.map { it.siteKey } +
+                                    uiState.notices.map { it.siteKey } +
+                                    prefs.knownAlertSites +
+                                    prefs.mutedAlertSites +
+                                    FcmTopicManager.DEFAULT_SITE_KEY
+                                )
+                                .map { it.trim().lowercase(Locale.ROOT) }
+                                .filter { it.isNotEmpty() }
+                                .distinct()
+                                .sortedWith(
+                                    compareBy<String> { it != FcmTopicManager.DEFAULT_SITE_KEY }
+                                        .thenBy { it },
+                                )
+                        }
+
+                        HorizontalDivider(color = colors.hairline)
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            text = "Official Portals",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colors.ink,
+                        )
+                        Text(
+                            text = "New portals deliver instant pushes automatically — tap a portal to mute or unmute it",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.secondaryInk,
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            availableSites.forEach { siteKey ->
+                                val siteEnabled = siteKey !in prefs.mutedAlertSites
+                                Surface(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .clickable { onToggleAlertSite(siteKey) },
+                                    shape = CircleShape,
+                                    color = if (siteEnabled) colors.selectedBg else colors.subtle,
+                                    border = if (siteEnabled) null else BorderStroke(1.dp, colors.hairline),
+                                ) {
+                                    Text(
+                                        text = siteKey.uppercase(Locale.ROOT),
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = if (siteEnabled) FontWeight.SemiBold else FontWeight.Medium,
+                                        color = if (siteEnabled) colors.selectedInk else colors.secondaryInk,
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(10.dp))
+
                         ALERT_CATEGORIES.forEach { (key, label) ->
                             HorizontalDivider(color = colors.hairline)
                             ToggleRow(
@@ -324,7 +391,7 @@ fun SettingsScreen(
             item(key = "disclaimer") {
                 SettingsCard(title = "Official Sources & Disclaimer", icon = Icons.Rounded.Shield) {
                     Text(
-                        text = "Suneha is an independent community app and does NOT represent, nor is it affiliated with or endorsed by, JKSSB or any government entity.",
+                        text = "Suneha is an independent community app and does NOT represent, nor is it affiliated with or endorsed by JKSSB, JKPSC, or any government entity.",
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.Medium,
                         color = colors.ink,

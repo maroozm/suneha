@@ -142,6 +142,26 @@ class SunehaApiClient:
         resp.raise_for_status()
         return resp.json()
 
+    def claim_notification(self, notice_id: str, *, force: bool = False) -> bool:
+        """Atomically claim notification delivery in D1 so concurrent runs never double-push."""
+        resp = self._client.post(
+            f"/internal/notices/{notice_id}/claim-notify",
+            json={"force": force},
+        )
+        if resp.status_code == 404:
+            # Backward-compatible fallback against older Worker versions before deploy
+            self.mark_notified(notice_id)
+            return True
+        resp.raise_for_status()
+        return bool(resp.json().get("claimed", False))
+
+    def release_notification(self, notice_id: str) -> None:
+        """Release a claimed notification slot if FCM delivery failed so the next run retries."""
+        resp = self._client.post(f"/internal/notices/{notice_id}/release-notify")
+        if resp.status_code == 404:
+            return
+        resp.raise_for_status()
+
     def mark_notified(self, notice_id: str) -> None:
         resp = self._client.post(f"/internal/notices/{notice_id}/notified")
         resp.raise_for_status()

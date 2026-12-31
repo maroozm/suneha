@@ -27,6 +27,8 @@ class SunehaApplication : Application() {
                 context = this@SunehaApplication,
                 notificationsEnabled = prefs.notificationsEnabled,
                 enabledCategories = prefs.enabledAlertCategories,
+                knownSites = prefs.knownAlertSites,
+                mutedSites = prefs.mutedAlertSites,
             )
         }
     }

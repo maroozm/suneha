@@ -9,6 +9,13 @@ import api, {
   safeJsonArray,
   toNoticeDto,
 } from "../.test-dist/index.js";
+import {
+  BURST_MIN_COOLDOWN_SECONDS,
+  SAME_SNAPSHOT_COOLDOWN_SECONDS,
+  buildHeadFingerprint,
+  evaluateHeadChange,
+  runHeadWatcher,
+} from "../.test-dist/watcher.js";
 
 const worker = api.default;
 
@@ -325,5 +332,267 @@ describe("internal housekeeping routes", () => {
     const fourteenDaysMs = 14 * 24 * 60 * 60 * 1000;
     assert.ok(cutoffMs >= before - fourteenDaysMs - 1000);
     assert.ok(cutoffMs <= after - fourteenDaysMs + 1000);
+  });
+
+  it("POST /internal/notices/:id/claim-notify atomically prevents duplicate pushes", async () => {
+    let notifiedAt = null;
+    const db = createFakeDb({
+      run: async (sql, params) => {
+        if (sql.includes("WHERE id = ? AND notified_at IS NULL")) {
+          if (notifiedAt === null) {
+            notifiedAt = params[0];
+            return { success: true, meta: { changes: 1 } };
+          }
+          return { success: true, meta: { changes: 0 } };
+        }
+        if (sql.includes("SET notified_at = NULL")) {
+          notifiedAt = null;
+          return { success: true, meta: { changes: 1 } };
+        }
+        return { success: true, meta: { changes: 1 } };
+      },
+    });
+    const env = makeEnv(db);
+
+    const firstClaim = await worker.fetch(
+      new Request("https://api.example.com/internal/notices/notice-1/claim-notify", {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer secret-key",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ force: false }),
+      }),
+      env
+    );
+    assert.equal(firstClaim.status, 200);
+    assert.equal((await firstClaim.json()).claimed, true);
+
+    const duplicateClaim = await worker.fetch(
+      new Request("https://api.example.com/internal/notices/notice-1/claim-notify", {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer secret-key",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ force: false }),
+      }),
+      env
+    );
+    assert.equal(duplicateClaim.status, 200);
+    assert.equal((await duplicateClaim.json()).claimed, false);
+
+    const release = await worker.fetch(
+      new Request("https://api.example.com/internal/notices/notice-1/release-notify", {
+        method: "POST",
+        headers: { Authorization: "Bearer secret-key" },
+      }),
+      env
+    );
+    assert.equal(release.status, 200);
+
+    const retryClaim = await worker.fetch(
+      new Request("https://api.example.com/internal/notices/notice-1/claim-notify", {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer secret-key",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ force: false }),
+      }),
+      env
+    );
+    assert.equal((await retryClaim.json()).claimed, true);
+  });
+});
+
+describe("multi-website and burst HEAD watcher", () => {
+  it("dispatches separate per-site workflows concurrently and does not let site A cooldown block site B or new bursts", async () => {
+    assert.equal(SAME_SNAPSHOT_COOLDOWN_SECONDS, 300);
+    assert.equal(BURST_MIN_COOLDOWN_SECONDS, 60);
+
+    const sources = [
+      {
+        id: "jkssb_whatsnew",
+        site_key: "jkssb",
+        display_name: "JKSSB",
+        source_url: "https://jkssb.example.gov/Whatsnew.html",
+        last_modified_header: "Mon, 29 Dec 2026 10:00:00 GMT",
+        last_etag: null,
+        last_content_length: 1000,
+        last_head_checked_at: null,
+        last_checked_at: null,
+        last_changed_at: null,
+        consecutive_failures: 0,
+        last_error: null,
+        enabled: 1,
+      },
+      {
+        id: "jkpsc_whatsnew",
+        site_key: "jkpsc",
+        display_name: "JKPSC",
+        source_url: "https://jkpsc.example.gov/Whatsnew.html",
+        last_modified_header: "Mon, 29 Dec 2026 10:00:00 GMT",
+        last_etag: null,
+        last_content_length: 2000,
+        last_head_checked_at: null,
+        last_checked_at: null,
+        last_changed_at: null,
+        consecutive_failures: 0,
+        last_error: null,
+        enabled: 1,
+      },
+    ];
+
+    const stateRows = new Map();
+    const db = createFakeDb({
+      all: async (sql) => {
+        if (sql.includes("FROM sources")) return { results: sources };
+        return { results: [] };
+      },
+      first: async (sql, params) => {
+        if (sql.includes("FROM watcher_state")) {
+          return stateRows.get(params[0]) ?? null;
+        }
+        return null;
+      },
+      run: async (sql, params) => {
+        if (sql.includes("INSERT OR IGNORE INTO watcher_state")) {
+          const [key, updatedAt] = params;
+          if (!stateRows.has(key)) {
+            stateRows.set(key, {
+              key,
+              last_dispatched_at: null,
+              last_dispatch_reason: null,
+              last_dispatch_status: null,
+              updated_at: updatedAt,
+            });
+          }
+          return { success: true, meta: { changes: 1 } };
+        }
+        if (sql.includes("UPDATE watcher_state") && sql.includes("AND (")) {
+          const [
+            nowIso,
+            fingerprint,
+            updatedAt,
+            key,
+            sameFp,
+            nowSameIso,
+            sameCooldownSec,
+            diffFp,
+            nowDiffIso,
+            burstCooldownSec,
+          ] = params;
+          const row = stateRows.get(key);
+          const elapsedSec = row?.last_dispatched_at
+            ? (Date.parse(nowSameIso) - Date.parse(row.last_dispatched_at)) / 1000
+            : Infinity;
+          const prevFp = row?.last_dispatch_reason ?? "";
+          const allowed =
+            !row?.last_dispatched_at ||
+            (prevFp === sameFp && elapsedSec >= sameCooldownSec) ||
+            (prevFp !== diffFp && elapsedSec >= burstCooldownSec);
+          if (!allowed) {
+            return { success: true, meta: { changes: 0 } };
+          }
+          stateRows.set(key, {
+            key,
+            last_dispatched_at: nowIso,
+            last_dispatch_reason: fingerprint,
+            last_dispatch_status: null,
+            updated_at: updatedAt,
+          });
+          return { success: true, meta: { changes: 1 } };
+        }
+        return { success: true, meta: { changes: 1 } };
+      },
+    });
+
+    const originalFetch = globalThis.fetch;
+    const dispatchedBodies = [];
+    let jkssbLen = "1400";
+    let jkpscChanged = false;
+
+    globalThis.fetch = async (input, init) => {
+      const url = typeof input === "string" ? input : input.url;
+      if (url.includes("jkssb.example.gov")) {
+        return new Response(null, {
+          status: 200,
+          headers: {
+            "last-modified": "Tue, 30 Dec 2026 12:00:00 GMT",
+            "content-length": jkssbLen,
+          },
+        });
+      }
+      if (url.includes("jkpsc.example.gov")) {
+        return new Response(null, {
+          status: jkpscChanged ? 200 : 304,
+          headers: jkpscChanged
+            ? {
+                "last-modified": "Tue, 30 Dec 2026 12:01:00 GMT",
+                "content-length": "2600",
+              }
+            : {},
+        });
+      }
+      if (url.includes("api.github.com")) {
+        dispatchedBodies.push(JSON.parse(init.body));
+        return new Response(null, { status: 204 });
+      }
+      throw new Error(`Unexpected fetch URL: ${url}`);
+    };
+
+    try {
+      const env = {
+        ...makeEnv(db),
+        GITHUB_DISPATCH_TOKEN: "ghp_test",
+        GITHUB_REPO: "maroozm/suneha",
+        GITHUB_WORKFLOW_FILE: "scrape.yml",
+        GITHUB_WORKFLOW_REF: "main",
+      };
+
+      // Tick 1: Only JKSSB changed -> dispatches site=jkssb
+      await runHeadWatcher(env, "*/3 * * * *");
+      assert.equal(dispatchedBodies.length, 1);
+      assert.deepEqual(dispatchedBodies[0].inputs, {
+        limit: "15",
+        site: "jkssb",
+        sources: "jkssb_whatsnew",
+      });
+
+      // Tick 2 (immediately after, JKSSB still same snapshot 1400, JKPSC now changes!):
+      // JKSSB is deduplicated by its 300s same-snapshot cooldown, while JKPSC dispatches immediately!
+      jkpscChanged = true;
+      await runHeadWatcher(env, "*/3 * * * *");
+      assert.equal(dispatchedBodies.length, 2);
+      assert.deepEqual(dispatchedBodies[1].inputs, {
+        limit: "15",
+        site: "jkpsc",
+        sources: "jkpsc_whatsnew",
+      });
+
+      // Tick 3 (2 minutes later: JKSSB uploads 3 more notices -> content-length changes 1400 -> 1950!):
+      // Backdate JKSSB's last_dispatched_at by 120s (>= 60s burst floor, < 300s same-snapshot lock).
+      const jkssbState = stateRows.get("source:jkssb_whatsnew");
+      jkssbState.last_dispatched_at = new Date(Date.now() - 120_000).toISOString();
+      jkssbLen = "1950";
+      await runHeadWatcher(env, "*/3 * * * *");
+      assert.equal(dispatchedBodies.length, 3);
+      assert.deepEqual(dispatchedBodies[2].inputs, {
+        limit: "15",
+        site: "jkssb",
+        sources: "jkssb_whatsnew",
+      });
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+
+    const ev = evaluateHeadChange(
+      { last_modified_header: null, last_etag: null, last_content_length: 100 },
+      200,
+      new Headers({ "content-length": "250" })
+    );
+    assert.equal(ev.changed, true);
+    assert.equal(buildHeadFingerprint(ev), "lm=|etag=|len=250");
   });
 });

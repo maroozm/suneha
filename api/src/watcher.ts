@@ -2,8 +2,13 @@ import { SourceRow, WatcherStateRow } from "./types";
 
 const WATCHER_USER_AGENT =
   "SunehaBot/0.1 (+https://github.com/maroozm/suneha; educational notice aggregator)";
-const WATCHER_STATE_KEY = "scrape_workflow_dispatch";
-const DISPATCH_COOLDOWN_SECONDS = 600; // 10 minutes
+export const WATCHER_STATE_KEY = "scrape_workflow_dispatch";
+export const SOURCE_WATCHER_KEY_PREFIX = "source:";
+// Deduplicate identical remote HEAD snapshots while an in-flight runner finishes syncing D1.
+export const SAME_SNAPSHOT_COOLDOWN_SECONDS = 300; // 5 minutes
+// When a portal updates a second time during a burst (fingerprint changed), allow immediate next-tick dispatch.
+export const BURST_MIN_COOLDOWN_SECONDS = 60; // 1 minute
+export const DEFAULT_DISPATCH_LIMIT = "15";
 const HEAD_TIMEOUT_MS = 10_000;
 const GITHUB_TIMEOUT_MS = 10_000;
 
@@ -22,6 +27,19 @@ function parseContentLength(raw: string | null): number | null {
   if (!/^\d+$/.test(trimmed)) return null;
   const parsed = Number.parseInt(trimmed, 10);
   return Number.isSafeInteger(parsed) ? parsed : null;
+}
+
+export function buildHeadFingerprint(
+  evaluation: Pick<
+    HeadChangeEvaluation,
+    "remoteLastModified" | "remoteEtag" | "remoteContentLength"
+  >
+): string {
+  return [
+    `lm=${evaluation.remoteLastModified ?? ""}`,
+    `etag=${evaluation.remoteEtag ?? ""}`,
+    `len=${evaluation.remoteContentLength ?? ""}`,
+  ].join("|");
 }
 
 /**
@@ -146,12 +164,251 @@ export function evaluateHeadChange(
 
 interface SourceCheckSummary {
   source_id: string;
+  site_key: string;
   status: number | null;
   changed: boolean;
   reason: string;
   remote_last_modified?: string | null;
   remote_content_length?: number | null;
   error?: string;
+}
+
+interface ChangedSourceCandidate {
+  id: string;
+  site_key: string;
+  reason: string;
+  fingerprint: string;
+  stateKey: string;
+  previousState: WatcherStateRow | null;
+}
+
+async function probeSourceHead(
+  env: Env,
+  source: SourceRow,
+  cron: string,
+  now: string
+): Promise<{
+  summary: SourceCheckSummary;
+  changedCandidate: Omit<ChangedSourceCandidate, "stateKey" | "previousState"> | null;
+}> {
+  const reqHeaders: Record<string, string> = {
+    "User-Agent": WATCHER_USER_AGENT,
+    "Cache-Control": "no-cache",
+  };
+  if (source.last_modified_header) {
+    reqHeaders["If-Modified-Since"] = source.last_modified_header;
+  }
+  if (source.last_etag) {
+    reqHeaders["If-None-Match"] = source.last_etag;
+  }
+
+  try {
+    const resp = await fetch(source.source_url, {
+      method: "HEAD",
+      headers: reqHeaders,
+      redirect: "follow",
+      signal: AbortSignal.timeout(HEAD_TIMEOUT_MS),
+      cf: { cacheTtl: 0 },
+    });
+    await resp.body?.cancel();
+
+    if (resp.status !== 200 && resp.status !== 304) {
+      console.error(
+        JSON.stringify({
+          event: "head_watcher_unexpected_status",
+          cron,
+          source_id: source.id,
+          site_key: source.site_key,
+          url: source.source_url,
+          status: resp.status,
+        })
+      );
+      return {
+        summary: {
+          source_id: source.id,
+          site_key: source.site_key,
+          status: resp.status,
+          changed: false,
+          reason: `http_${resp.status}`,
+        },
+        changedCandidate: null,
+      };
+    }
+
+    const evaluation = evaluateHeadChange(source, resp.status, resp.headers);
+
+    if (evaluation.shouldBackfillContentLength && evaluation.remoteContentLength !== null) {
+      await env.DB.prepare(
+        `UPDATE sources
+         SET last_head_checked_at = ?,
+             last_content_length = COALESCE(last_content_length, ?)
+         WHERE id = ?`
+      )
+        .bind(now, evaluation.remoteContentLength, source.id)
+        .run();
+    } else {
+      await env.DB.prepare(
+        `UPDATE sources SET last_head_checked_at = ? WHERE id = ?`
+      )
+        .bind(now, source.id)
+        .run();
+    }
+
+    return {
+      summary: {
+        source_id: source.id,
+        site_key: source.site_key,
+        status: resp.status,
+        changed: evaluation.changed,
+        reason: evaluation.reason,
+        remote_last_modified: evaluation.remoteLastModified,
+        remote_content_length: evaluation.remoteContentLength,
+      },
+      changedCandidate: evaluation.changed
+        ? {
+            id: source.id,
+            site_key: source.site_key,
+            reason: evaluation.reason,
+            fingerprint: buildHeadFingerprint(evaluation),
+          }
+        : null,
+    };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    console.error(
+      JSON.stringify({
+        event: "head_watcher_fetch_error",
+        cron,
+        source_id: source.id,
+        site_key: source.site_key,
+        url: source.source_url,
+        error: message,
+      })
+    );
+    return {
+      summary: {
+        source_id: source.id,
+        site_key: source.site_key,
+        status: null,
+        changed: false,
+        reason: "fetch_error",
+        error: message,
+      },
+      changedCandidate: null,
+    };
+  }
+}
+
+async function claimSourceDispatch(
+  env: Env,
+  candidate: Omit<ChangedSourceCandidate, "stateKey" | "previousState">,
+  now: string
+): Promise<ChangedSourceCandidate | null> {
+  const stateKey = `${SOURCE_WATCHER_KEY_PREFIX}${candidate.id}`;
+  await env.DB.prepare(
+    `INSERT OR IGNORE INTO watcher_state (key, updated_at) VALUES (?, ?)`
+  )
+    .bind(stateKey, now)
+    .run();
+
+  const previousState = await env.DB.prepare(
+    `SELECT key, last_dispatched_at, last_dispatch_reason, last_dispatch_status, updated_at
+     FROM watcher_state
+     WHERE key = ?`
+  )
+    .bind(stateKey)
+    .first<WatcherStateRow>();
+
+  const claimResult = await env.DB.prepare(
+    `UPDATE watcher_state
+     SET last_dispatched_at = ?,
+         last_dispatch_reason = ?,
+         last_dispatch_status = NULL,
+         updated_at = ?
+     WHERE key = ?
+       AND (
+         last_dispatched_at IS NULL
+         OR (
+           COALESCE(last_dispatch_reason, '') = ?
+           AND (julianday(?) - julianday(last_dispatched_at)) * 86400 >= ?
+         )
+         OR (
+           COALESCE(last_dispatch_reason, '') != ?
+           AND (julianday(?) - julianday(last_dispatched_at)) * 86400 >= ?
+         )
+       )`
+  )
+    .bind(
+      now,
+      candidate.fingerprint,
+      now,
+      stateKey,
+      candidate.fingerprint,
+      now,
+      SAME_SNAPSHOT_COOLDOWN_SECONDS,
+      candidate.fingerprint,
+      now,
+      BURST_MIN_COOLDOWN_SECONDS
+    )
+    .run();
+
+  if ((claimResult.meta?.changes ?? 0) === 0) {
+    return null;
+  }
+
+  return {
+    ...candidate,
+    stateKey,
+    previousState,
+  };
+}
+
+async function postWorkflowDispatch(
+  dispatchUrl: string,
+  token: string,
+  ref: string,
+  siteKey: string,
+  sourceIdsCsv: string
+): Promise<Response> {
+  const headers: Record<string, string> = {
+    Authorization: `Bearer ${token}`,
+    Accept: "application/vnd.github+json",
+    "X-GitHub-Api-Version": "2022-11-28",
+    "User-Agent": WATCHER_USER_AGENT,
+    "Content-Type": "application/json",
+  };
+
+  const targetedResp = await fetch(dispatchUrl, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({
+      ref,
+      inputs: {
+        limit: DEFAULT_DISPATCH_LIMIT,
+        site: siteKey,
+        sources: sourceIdsCsv,
+      },
+    }),
+    signal: AbortSignal.timeout(GITHUB_TIMEOUT_MS),
+  });
+
+  if (targetedResp.status !== 422) {
+    return targetedResp;
+  }
+
+  // Graceful rollout fallback if workflow_dispatch on target branch has not yet added `site`/`sources`.
+  await targetedResp.body?.cancel();
+  return fetch(dispatchUrl, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({
+      ref,
+      inputs: {
+        limit: DEFAULT_DISPATCH_LIMIT,
+      },
+    }),
+    signal: AbortSignal.timeout(GITHUB_TIMEOUT_MS),
+  });
 }
 
 export async function runHeadWatcher(env: Env, cron: string): Promise<void> {
@@ -165,102 +422,17 @@ export async function runHeadWatcher(env: Env, cron: string): Promise<void> {
      ORDER BY id`
   ).all<SourceRow>();
 
-  const summaries: SourceCheckSummary[] = [];
-  const changedSources: Array<{ id: string; reason: string }> = [];
+  // Probe all enabled government portals concurrently so slow sites never delay fast ones.
+  const probeResults = await Promise.all(
+    sources.map((source) => probeSourceHead(env, source, cron, now))
+  );
 
-  for (const source of sources) {
-    const reqHeaders: Record<string, string> = {
-      "User-Agent": WATCHER_USER_AGENT,
-      "Cache-Control": "no-cache",
-    };
-    if (source.last_modified_header) {
-      reqHeaders["If-Modified-Since"] = source.last_modified_header;
-    }
-    if (source.last_etag) {
-      reqHeaders["If-None-Match"] = source.last_etag;
-    }
+  const summaries = probeResults.map((item) => item.summary);
+  const rawChanged = probeResults
+    .map((item) => item.changedCandidate)
+    .filter((item): item is NonNullable<typeof item> => item !== null);
 
-    try {
-      const resp = await fetch(source.source_url, {
-        method: "HEAD",
-        headers: reqHeaders,
-        redirect: "follow",
-        signal: AbortSignal.timeout(HEAD_TIMEOUT_MS),
-        cf: { cacheTtl: 0 },
-      });
-      await resp.body?.cancel();
-
-      if (resp.status !== 200 && resp.status !== 304) {
-        summaries.push({
-          source_id: source.id,
-          status: resp.status,
-          changed: false,
-          reason: `http_${resp.status}`,
-        });
-        console.error(
-          JSON.stringify({
-            event: "head_watcher_unexpected_status",
-            cron,
-            source_id: source.id,
-            url: source.source_url,
-            status: resp.status,
-          })
-        );
-        continue;
-      }
-
-      const evaluation = evaluateHeadChange(source, resp.status, resp.headers);
-      summaries.push({
-        source_id: source.id,
-        status: resp.status,
-        changed: evaluation.changed,
-        reason: evaluation.reason,
-        remote_last_modified: evaluation.remoteLastModified,
-        remote_content_length: evaluation.remoteContentLength,
-      });
-
-      if (evaluation.shouldBackfillContentLength && evaluation.remoteContentLength !== null) {
-        await env.DB.prepare(
-          `UPDATE sources
-           SET last_head_checked_at = ?,
-               last_content_length = COALESCE(last_content_length, ?)
-           WHERE id = ?`
-        )
-          .bind(now, evaluation.remoteContentLength, source.id)
-          .run();
-      } else {
-        await env.DB.prepare(
-          `UPDATE sources SET last_head_checked_at = ? WHERE id = ?`
-        )
-          .bind(now, source.id)
-          .run();
-      }
-
-      if (evaluation.changed) {
-        changedSources.push({ id: source.id, reason: evaluation.reason });
-      }
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      summaries.push({
-        source_id: source.id,
-        status: null,
-        changed: false,
-        reason: "fetch_error",
-        error: message,
-      });
-      console.error(
-        JSON.stringify({
-          event: "head_watcher_fetch_error",
-          cron,
-          source_id: source.id,
-          url: source.source_url,
-          error: message,
-        })
-      );
-    }
-  }
-
-  if (changedSources.length === 0) {
+  if (rawChanged.length === 0) {
     console.log(
       JSON.stringify({
         event: "head_watcher_checked",
@@ -272,64 +444,54 @@ export async function runHeadWatcher(env: Env, cron: string): Promise<void> {
     return;
   }
 
-  const dispatchReason = changedSources
-    .map((item) => `${item.id}:${item.reason}`)
-    .join(",");
+  const allChangesLabel = rawChanged.map((item) => `${item.id}:${item.reason}`).join(",");
 
   if (!env.GITHUB_DISPATCH_TOKEN) {
     console.error(
       JSON.stringify({
         event: "head_watcher_dispatch_skipped",
         reason: "missing_github_dispatch_token",
-        changes: dispatchReason,
+        changes: allChangesLabel,
         sources: summaries,
       })
     );
     return;
   }
 
-  // Ensure the singleton watcher_state row exists before atomic cooldown claim.
-  await env.DB.prepare(
-    `INSERT OR IGNORE INTO watcher_state (key, updated_at) VALUES (?, ?)`
-  )
-    .bind(WATCHER_STATE_KEY, now)
-    .run();
+  const claimedSources: ChangedSourceCandidate[] = [];
+  const cooledDownIds: string[] = [];
 
-  const previousState = await env.DB.prepare(
-    `SELECT key, last_dispatched_at, last_dispatch_reason, last_dispatch_status, updated_at
-     FROM watcher_state
-     WHERE key = ?`
-  )
-    .bind(WATCHER_STATE_KEY)
-    .first<WatcherStateRow>();
+  for (const candidate of rawChanged) {
+    const claimed = await claimSourceDispatch(env, candidate, now);
+    if (claimed) {
+      claimedSources.push(claimed);
+    } else {
+      cooledDownIds.push(candidate.id);
+    }
+  }
 
-  const claimResult = await env.DB.prepare(
-    `UPDATE watcher_state
-     SET last_dispatched_at = ?,
-         last_dispatch_reason = ?,
-         last_dispatch_status = NULL,
-         updated_at = ?
-     WHERE key = ?
-       AND (
-         last_dispatched_at IS NULL
-         OR (julianday(?) - julianday(last_dispatched_at)) * 86400 >= ?
-       )`
-  )
-    .bind(now, dispatchReason, now, WATCHER_STATE_KEY, now, DISPATCH_COOLDOWN_SECONDS)
-    .run();
-
-  if ((claimResult.meta?.changes ?? 0) === 0) {
+  if (claimedSources.length === 0) {
     console.log(
       JSON.stringify({
         event: "head_watcher_dispatch_cooldown",
         cron,
-        changes: dispatchReason,
-        last_dispatched_at: previousState?.last_dispatched_at ?? null,
-        cooldown_seconds: DISPATCH_COOLDOWN_SECONDS,
+        changes: allChangesLabel,
+        cooled_down_sources: cooledDownIds,
+        same_snapshot_cooldown_seconds: SAME_SNAPSHOT_COOLDOWN_SECONDS,
+        burst_min_cooldown_seconds: BURST_MIN_COOLDOWN_SECONDS,
         sources: summaries,
       })
     );
     return;
+  }
+
+  // Group claimed sources by site_key so independent portals run in parallel on GitHub Actions
+  // while sibling feeds of the same portal (e.g. jkssb_whatsnew + jkssb_advertisements) share one run.
+  const bySite = new Map<string, ChangedSourceCandidate[]>();
+  for (const item of claimedSources) {
+    const bucket = bySite.get(item.site_key) ?? [];
+    bucket.push(item);
+    bySite.set(item.site_key, bucket);
   }
 
   const repo = env.GITHUB_REPO || "maroozm/suneha";
@@ -337,110 +499,149 @@ export async function runHeadWatcher(env: Env, cron: string): Promise<void> {
   const ref = env.GITHUB_WORKFLOW_REF || "main";
   const dispatchUrl = `https://api.github.com/repos/${repo}/actions/workflows/${workflowFile}/dispatches`;
 
-  try {
-    const resp = await fetch(dispatchUrl, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${env.GITHUB_DISPATCH_TOKEN}`,
-        Accept: "application/vnd.github+json",
-        "X-GitHub-Api-Version": "2022-11-28",
-        "User-Agent": WATCHER_USER_AGENT,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        ref,
-        inputs: {
-          limit: "10",
-        },
-      }),
-      signal: AbortSignal.timeout(GITHUB_TIMEOUT_MS),
-    });
+  await env.DB.prepare(
+    `INSERT OR IGNORE INTO watcher_state (key, updated_at) VALUES (?, ?)`
+  )
+    .bind(WATCHER_STATE_KEY, now)
+    .run();
 
-    if (resp.ok) {
-      await resp.body?.cancel();
-      await env.DB.prepare(
-        `UPDATE watcher_state
-         SET last_dispatch_status = ?, updated_at = ?
-         WHERE key = ?`
-      )
-        .bind(resp.status, new Date().toISOString(), WATCHER_STATE_KEY)
-        .run();
+  await Promise.all(
+    Array.from(bySite.entries()).map(async ([siteKey, siteCandidates]) => {
+      const sourceIdsCsv = siteCandidates.map((c) => c.id).join(",");
+      const siteReason = siteCandidates.map((c) => `${c.id}:${c.reason}`).join(",");
 
-      console.log(
-        JSON.stringify({
-          event: "head_watcher_dispatched",
-          cron,
-          repo,
-          workflow: workflowFile,
+      try {
+        const resp = await postWorkflowDispatch(
+          dispatchUrl,
+          env.GITHUB_DISPATCH_TOKEN!,
           ref,
-          status: resp.status,
-          changes: dispatchReason,
-          sources: summaries,
-        })
-      );
-      return;
-    }
+          siteKey,
+          sourceIdsCsv
+        );
 
-    const errorBody = (await resp.text()).slice(0, 500);
-    if (resp.status >= 500) {
-      // Transient GitHub server error: release cooldown so next 3-min tick can retry
-      await env.DB.prepare(
-        `UPDATE watcher_state
-         SET last_dispatched_at = ?, last_dispatch_status = ?, updated_at = ?
-         WHERE key = ?`
-      )
-        .bind(
-          previousState?.last_dispatched_at ?? null,
-          resp.status,
-          new Date().toISOString(),
-          WATCHER_STATE_KEY
+        const finishedAt = new Date().toISOString();
+        if (resp.ok) {
+          await resp.body?.cancel();
+          for (const candidate of siteCandidates) {
+            await env.DB.prepare(
+              `UPDATE watcher_state SET last_dispatch_status = ?, updated_at = ? WHERE key = ?`
+            )
+              .bind(resp.status, finishedAt, candidate.stateKey)
+              .run();
+          }
+          await env.DB.prepare(
+            `UPDATE watcher_state
+             SET last_dispatched_at = ?,
+                 last_dispatch_reason = ?,
+                 last_dispatch_status = ?,
+                 updated_at = ?
+             WHERE key = ?`
+          )
+            .bind(finishedAt, siteReason, resp.status, finishedAt, WATCHER_STATE_KEY)
+            .run();
+
+          console.log(
+            JSON.stringify({
+              event: "head_watcher_dispatched",
+              cron,
+              repo,
+              workflow: workflowFile,
+              ref,
+              site_key: siteKey,
+              target_sources: sourceIdsCsv,
+              status: resp.status,
+              changes: siteReason,
+              cooled_down_sources: cooledDownIds,
+            })
+          );
+          return;
+        }
+
+        const errorBody = (await resp.text()).slice(0, 500);
+        for (const candidate of siteCandidates) {
+          if (resp.status >= 500) {
+            // Transient GitHub outage: roll back per-source cooldown so the next 3-min tick retries.
+            await env.DB.prepare(
+              `UPDATE watcher_state
+               SET last_dispatched_at = ?,
+                   last_dispatch_reason = ?,
+                   last_dispatch_status = ?,
+                   updated_at = ?
+               WHERE key = ?`
+            )
+              .bind(
+                candidate.previousState?.last_dispatched_at ?? null,
+                candidate.previousState?.last_dispatch_reason ?? null,
+                resp.status,
+                finishedAt,
+                candidate.stateKey
+              )
+              .run();
+          } else {
+            await env.DB.prepare(
+              `UPDATE watcher_state SET last_dispatch_status = ?, updated_at = ? WHERE key = ?`
+            )
+              .bind(resp.status, finishedAt, candidate.stateKey)
+              .run();
+          }
+        }
+
+        await env.DB.prepare(
+          `UPDATE watcher_state
+           SET last_dispatch_reason = ?, last_dispatch_status = ?, updated_at = ?
+           WHERE key = ?`
         )
-        .run();
-    } else {
-      await env.DB.prepare(
-        `UPDATE watcher_state
-         SET last_dispatch_status = ?, updated_at = ?
-         WHERE key = ?`
-      )
-        .bind(resp.status, new Date().toISOString(), WATCHER_STATE_KEY)
-        .run();
-    }
+          .bind(siteReason, resp.status, finishedAt, WATCHER_STATE_KEY)
+          .run();
 
-    console.error(
-      JSON.stringify({
-        event: "head_watcher_dispatch_failed",
-        cron,
-        repo,
-        workflow: workflowFile,
-        status: resp.status,
-        changes: dispatchReason,
-        response: errorBody,
-      })
-    );
-  } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    await env.DB.prepare(
-      `UPDATE watcher_state
-       SET last_dispatched_at = ?, last_dispatch_status = ?, updated_at = ?
-       WHERE key = ?`
-    )
-      .bind(
-        previousState?.last_dispatched_at ?? null,
-        0,
-        new Date().toISOString(),
-        WATCHER_STATE_KEY
-      )
-      .run();
+        console.error(
+          JSON.stringify({
+            event: "head_watcher_dispatch_failed",
+            cron,
+            repo,
+            workflow: workflowFile,
+            site_key: siteKey,
+            target_sources: sourceIdsCsv,
+            status: resp.status,
+            changes: siteReason,
+            response: errorBody,
+          })
+        );
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        const failedAt = new Date().toISOString();
+        for (const candidate of siteCandidates) {
+          await env.DB.prepare(
+            `UPDATE watcher_state
+             SET last_dispatched_at = ?,
+                 last_dispatch_reason = ?,
+                 last_dispatch_status = ?,
+                 updated_at = ?
+             WHERE key = ?`
+          )
+            .bind(
+              candidate.previousState?.last_dispatched_at ?? null,
+              candidate.previousState?.last_dispatch_reason ?? null,
+              0,
+              failedAt,
+              candidate.stateKey
+            )
+            .run();
+        }
 
-    console.error(
-      JSON.stringify({
-        event: "head_watcher_dispatch_error",
-        cron,
-        repo,
-        workflow: workflowFile,
-        changes: dispatchReason,
-        error: message,
-      })
-    );
-  }
+        console.error(
+          JSON.stringify({
+            event: "head_watcher_dispatch_error",
+            cron,
+            repo,
+            workflow: workflowFile,
+            site_key: siteKey,
+            target_sources: sourceIdsCsv,
+            changes: siteReason,
+            error: message,
+          })
+        );
+      }
+    })
+  );
 }

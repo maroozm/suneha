@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import java.util.Locale
 
 private val Context.dataStore by preferencesDataStore(name = "suneha_prefs")
 
@@ -44,6 +45,8 @@ data class UserPreferences(
     val hasCompletedOnboarding: Boolean = false,
     val bookmarkedIds: Set<String> = emptySet(),
     val enabledAlertCategories: Set<String> = DEFAULT_ALERT_CATEGORIES,
+    val mutedAlertSites: Set<String> = emptySet(),
+    val knownAlertSites: Set<String> = DEFAULT_KNOWN_SITES,
     val lastSeenNoticeIds: Set<String> = emptySet(),
     val readNoticeIds: Set<String> = emptySet(),
     val hasSeededReadIds: Boolean = false,
@@ -53,6 +56,8 @@ data class UserPreferences(
     val remindedIds: Set<String> get() = reminderTargets.keys
 
     companion object {
+        val DEFAULT_KNOWN_SITES = setOf("jkssb")
+
         val DEFAULT_ALERT_CATEGORIES = setOf(
             "advertisement",
             "date_extension",
@@ -78,6 +83,8 @@ class SettingsStore(private val context: Context) {
         val HAS_COMPLETED_ONBOARDING = booleanPreferencesKey("has_completed_onboarding")
         val BOOKMARKED_IDS = stringSetPreferencesKey("bookmarked_ids")
         val ALERT_CATEGORIES = stringSetPreferencesKey("alert_categories")
+        val MUTED_ALERT_SITES = stringSetPreferencesKey("muted_alert_sites")
+        val KNOWN_ALERT_SITES = stringSetPreferencesKey("known_alert_sites")
         val SEEN_NOTICE_IDS = stringSetPreferencesKey("seen_notice_ids")
         val READ_NOTICE_IDS = stringSetPreferencesKey("read_notice_ids")
         val HAS_SEEDED_READ_IDS = booleanPreferencesKey("has_seeded_read_ids")
@@ -106,6 +113,14 @@ class SettingsStore(private val context: Context) {
             bookmarkedIds = prefs[Keys.BOOKMARKED_IDS] ?: emptySet(),
             enabledAlertCategories = prefs[Keys.ALERT_CATEGORIES]
                 ?: UserPreferences.DEFAULT_ALERT_CATEGORIES,
+            mutedAlertSites = (prefs[Keys.MUTED_ALERT_SITES] ?: emptySet())
+                .map { it.trim().lowercase(Locale.ROOT) }
+                .filter { it.isNotEmpty() }
+                .toSet(),
+            knownAlertSites = ((prefs[Keys.KNOWN_ALERT_SITES] ?: emptySet()) + UserPreferences.DEFAULT_KNOWN_SITES)
+                .map { it.trim().lowercase(Locale.ROOT) }
+                .filter { it.isNotEmpty() }
+                .toSet(),
             lastSeenNoticeIds = prefs[Keys.SEEN_NOTICE_IDS] ?: emptySet(),
             readNoticeIds = prefs[Keys.READ_NOTICE_IDS] ?: emptySet(),
             hasSeededReadIds = prefs[Keys.HAS_SEEDED_READ_IDS] ?: false,
@@ -157,6 +172,44 @@ class SettingsStore(private val context: Context) {
                 current + category
             }
         }
+    }
+
+    suspend fun toggleAlertSite(siteKey: String) {
+        val clean = siteKey.trim().lowercase(Locale.ROOT)
+        if (clean.isEmpty()) return
+        context.dataStore.edit { prefs ->
+            val known = ((prefs[Keys.KNOWN_ALERT_SITES] ?: emptySet()) + UserPreferences.DEFAULT_KNOWN_SITES + clean)
+                .map { it.trim().lowercase(Locale.ROOT) }
+                .filter { it.isNotEmpty() }
+                .toSet()
+            prefs[Keys.KNOWN_ALERT_SITES] = known
+            val muted = (prefs[Keys.MUTED_ALERT_SITES] ?: emptySet())
+                .map { it.trim().lowercase(Locale.ROOT) }
+                .filter { it.isNotEmpty() }
+                .toSet()
+            prefs[Keys.MUTED_ALERT_SITES] = if (clean in muted) muted - clean else muted + clean
+        }
+    }
+
+    suspend fun recordKnownSites(siteKeys: Collection<String>): Boolean {
+        val cleaned = siteKeys
+            .map { it.trim().lowercase(Locale.ROOT) }
+            .filter { it.isNotEmpty() }
+            .toSet()
+        if (cleaned.isEmpty()) return false
+        var added = false
+        context.dataStore.edit { prefs ->
+            val current = ((prefs[Keys.KNOWN_ALERT_SITES] ?: emptySet()) + UserPreferences.DEFAULT_KNOWN_SITES)
+                .map { it.trim().lowercase(Locale.ROOT) }
+                .filter { it.isNotEmpty() }
+                .toSet()
+            val next = current + cleaned
+            if (next != current) {
+                prefs[Keys.KNOWN_ALERT_SITES] = next
+                added = true
+            }
+        }
+        return added
     }
 
     suspend fun markSeenNoticeIds(ids: Set<String>) {
