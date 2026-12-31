@@ -64,10 +64,14 @@ class PdfDownloadResult:
 
 
 def create_http_client(timeout_seconds: float = 30.0) -> httpx.Client:
+    ssl_ctx = build_ssl_context()
+    # Force IPv4 (0.0.0.0) because some .nic.in portals (e.g. jkpsc.nic.in) publish broken IPv6
+    # AAAA records that hang 16s or raise Errno 101 while IPv4 connects in <1s.
+    transport = httpx.HTTPTransport(verify=ssl_ctx, local_address="0.0.0.0")
     return httpx.Client(
-        timeout=httpx.Timeout(timeout_seconds, connect=15.0),
+        transport=transport,
+        timeout=httpx.Timeout(timeout_seconds, connect=20.0),
         follow_redirects=True,
-        verify=build_ssl_context(),
         headers={"User-Agent": USER_AGENT},
     )
 
