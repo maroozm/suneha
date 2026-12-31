@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 
 from suneha_scraper.adapters.base import SourceAdapter
+from suneha_scraper.adapters.jkpsc import JkpscHomepageAdapter
 from suneha_scraper.adapters.jkssb import JkssbAdvertisementsAdapter, JkssbWhatsNewAdapter
 
 logger = logging.getLogger(__name__)
@@ -10,6 +11,7 @@ logger = logging.getLogger(__name__)
 ADAPTER_REGISTRY: dict[str, type[SourceAdapter]] = {
     JkssbWhatsNewAdapter.source_id: JkssbWhatsNewAdapter,
     JkssbAdvertisementsAdapter.source_id: JkssbAdvertisementsAdapter,
+    JkpscHomepageAdapter.source_id: JkpscHomepageAdapter,
 }
 
 

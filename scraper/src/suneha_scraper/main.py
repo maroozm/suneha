@@ -86,6 +86,13 @@ def run_dry_run(
             page = fetch_page(http, adapter.url)
             assert page.html is not None
             items = adapter.parse(page.html)
+            items = adapter.enrich_and_discover(
+                http=http,
+                parsed_items=items,
+                known_ids=set(),
+                since_date=effective_since,
+                backfill_sequential=bool(since_date is not None),
+            )
             if effective_since:
                 items = filter_notices_since(items, effective_since)
             logger.info(
@@ -183,7 +190,7 @@ def run_sync(
     max_per_source = (
         limit
         if limit is not None
-        else (500 if since_date is not None else config.max_new_per_run)
+        else (600 if since_date is not None else config.max_new_per_run)
     )
     ignore_conditional_headers = bool(force or since_date is not None)
     exit_code = 0
@@ -244,6 +251,15 @@ def run_sync(
                         raise RuntimeError(
                             f"Parser returned 0 items for {adapter.url} — possible layout change."
                         )
+                    raw_items = adapter.enrich_and_discover(
+                        http=http,
+                        parsed_items=raw_items,
+                        known_ids=set(state.known_by_id.keys()),
+                        since_date=effective_since,
+                        backfill_sequential=bool(
+                            since_date is not None or len(state.known_by_id) == 0
+                        ),
+                    )
                     items = (
                         filter_notices_since(raw_items, effective_since)
                         if effective_since

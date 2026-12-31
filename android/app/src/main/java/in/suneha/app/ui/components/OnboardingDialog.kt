@@ -170,13 +170,13 @@ fun OnboardingDialog(
                             )
                         }
                         Text(
-                            text = "Suneha is an independent community app and is not affiliated with, authorized, or endorsed by JKSSB or any government entity.",
+                            text = "Suneha is an independent community app and is not affiliated with, authorized, or endorsed by JKSSB, JKPSC, or any government entity.",
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.Medium,
                             color = colors.ink,
                         )
                         Text(
-                            text = "Notices are aggregated from official public portals (including jkssb.nic.in) with AI-generated summaries for quick reading — always verify exact dates and eligibility in the official PDF.",
+                            text = "Notices are aggregated from official public portals (including jkssb.nic.in and jkpsc.nic.in) with AI-generated summaries for quick reading — always verify exact dates and eligibility in the official PDF.",
                             style = MaterialTheme.typography.bodySmall,
                             color = colors.secondaryInk,
                         )
@@ -219,7 +219,7 @@ fun OnboardingDialog(
                                 color = colors.ink,
                             )
                             Text(
-                                text = "$JKSSB_HOME_URL (and official J&K portals)",
+                                text = "jkssb.nic.in • jkpsc.nic.in (and official J&K portals)",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = colors.secondaryInk,
                             )

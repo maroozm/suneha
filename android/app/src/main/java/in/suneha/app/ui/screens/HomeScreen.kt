@@ -156,6 +156,7 @@ fun HomeScreen(
     val availablePortals = remember(uiState.sources, uiState.notices) {
         buildList {
             add("jkssb")
+            add("jkpsc")
             uiState.sources.forEach { add(it.siteKey) }
             uiState.notices.forEach { add(it.siteKey) }
         }
@@ -596,6 +597,35 @@ fun HomeScreen(
                             )
                         }
                     } else {
+                        if (availablePortals.size > 1) {
+                            item(key = "dashboard_portals") {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState())
+                                        .padding(horizontal = 16.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    PortalFilterChip(
+                                        label = "All Boards",
+                                        selected = activePortal == null,
+                                        onClick = { onSelectPortal(null) },
+                                    )
+                                    availablePortals.forEach { portalKey ->
+                                        val isSelected = activePortal == portalKey
+                                        PortalFilterChip(
+                                            label = portalKey.uppercase(Locale.ROOT),
+                                            selected = isSelected,
+                                            onClick = {
+                                                onSelectPortal(if (isSelected) null else portalKey)
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
                         // 1) 2-Up Bento Row
                         item(key = "bento_row") {
                             Row(

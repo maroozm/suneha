@@ -22,6 +22,7 @@ enum class ThemeMode { SYSTEM, DARK, LIGHT }
 data class ReminderTarget(
     val noticeId: String,
     val title: String,
+    val siteKey: String = "jkssb",
     val category: String = "general",
     val applyEndDate: String? = null,
     val eventDate: String? = null,
@@ -30,6 +31,7 @@ data class ReminderTarget(
         fun fromNotice(notice: NoticeItem): ReminderTarget = ReminderTarget(
             noticeId = notice.id,
             title = notice.notificationTitle,
+            siteKey = notice.siteKey,
             category = notice.category,
             applyEndDate = notice.applyEndDate,
             eventDate = notice.eventDate,
@@ -56,7 +58,7 @@ data class UserPreferences(
     val remindedIds: Set<String> get() = reminderTargets.keys
 
     companion object {
-        val DEFAULT_KNOWN_SITES = setOf("jkssb")
+        val DEFAULT_KNOWN_SITES = setOf("jkssb", "jkpsc")
 
         val DEFAULT_ALERT_CATEGORIES = setOf(
             "advertisement",

@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 
+import httpx
+
 from suneha_scraper.models import ScrapedNotice
 
 
@@ -16,3 +18,14 @@ class SourceAdapter(ABC):
     @abstractmethod
     def parse(self, html: str) -> list[ScrapedNotice]:
         """Parse fetched HTML and return notices in newest-first order."""
+
+    def enrich_and_discover(
+        self,
+        http: httpx.Client,
+        parsed_items: list[ScrapedNotice],
+        known_ids: set[str],
+        since_date: str | None,
+        backfill_sequential: bool = False,
+    ) -> list[ScrapedNotice]:
+        """Optional hook to enrich undated items or probe sequential archive IDs via HTTP HEAD."""
+        return parsed_items

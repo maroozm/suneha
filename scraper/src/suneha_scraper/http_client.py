@@ -107,11 +107,25 @@ def fetch_page(
                     content_length=content_length,
                 )
             resp.raise_for_status()
+            last_mod = resp.headers.get("Last-Modified")
+            resp_etag = resp.headers.get("ETag")
+            # Dynamic ASP.NET portals (e.g. jkpsc.nic.in) omit Last-Modified/ETag and emit slightly
+            # different Content-Length on HEAD vs GET; record HEAD's Content-Length so the Cloudflare
+            # Worker HEAD watcher compares HEAD-to-HEAD consistently.
+            if not last_mod and not resp_etag:
+                try:
+                    head_resp = client.head(url)
+                    if head_resp.status_code == 200:
+                        head_cl = _parse_content_length(head_resp.headers.get("Content-Length"))
+                        if head_cl is not None:
+                            content_length = head_cl
+                except httpx.HTTPError:
+                    pass
             return PageFetchResult(
                 not_modified=False,
                 html=resp.text,
-                last_modified=resp.headers.get("Last-Modified"),
-                etag=resp.headers.get("ETag"),
+                last_modified=last_mod,
+                etag=resp_etag,
                 content_length=content_length,
             )
         except (httpx.HTTPError, httpx.TimeoutException) as exc:

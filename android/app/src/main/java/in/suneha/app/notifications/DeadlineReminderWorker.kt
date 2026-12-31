@@ -17,6 +17,7 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.temporal.ChronoUnit
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 class DeadlineReminderWorker(
@@ -119,14 +120,15 @@ class DeadlineReminderWorker(
         daysUntil: Long,
     ): Pair<String, String> {
         val displayDate = formatDisplayDate(isoDate) ?: isoDate
+        val portalLabel = target.siteKey.trim().uppercase(Locale.ROOT).ifEmpty { "Official" }
         return if (kind == DATE_KIND_APPLY_END) {
             when (daysUntil) {
                 0L -> "Closing today: ${target.title}" to
-                    "JKSSB application window closes today ($displayDate). Verify details in the official PDF."
+                    "$portalLabel application window closes today ($displayDate). Verify details in the official PDF."
                 1L -> "Closing tomorrow: ${target.title}" to
                     "About 24 hours left to apply ($displayDate)."
                 else -> "Closing in $daysUntil days: ${target.title}" to
-                    "JKSSB application deadline is $displayDate."
+                    "$portalLabel application deadline is $displayDate."
             }
         } else {
             val eventLabel = when (target.category) {

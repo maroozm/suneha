@@ -686,7 +686,7 @@ fun PdfViewerScreen(
                                         scannedBannerDismissed = false
                                         Toast.makeText(
                                             context,
-                                            "This official JKSSB PDF is a scanned image — text search isn't available",
+                                            "This official PDF is a scanned image — text search isn't available",
                                             Toast.LENGTH_SHORT,
                                         ).show()
                                     } else {
@@ -832,7 +832,7 @@ fun PdfViewerScreen(
                     }
                 }
 
-                // Subtle banner for scanned/image-only JKSSB PDFs
+                // Subtle banner for scanned/image-only official PDFs
                 AnimatedVisibility(visible = showScannedBanner) {
                     Surface(
                         color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -854,7 +854,7 @@ fun PdfViewerScreen(
                                 modifier = Modifier.size(18.dp),
                             )
                             Text(
-                                text = "This official JKSSB PDF is a scanned image, so text search isn't available.",
+                                text = "This official PDF is a scanned image, so text search isn't available.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.weight(1f),
@@ -1514,7 +1514,7 @@ private fun sanitizePdfFileName(title: String, fallback: File): String {
         .replace(Regex("""\s+"""), "_")
         .trim('_', '.', ' ')
         .take(64)
-    val base = if (cleaned.isNotEmpty()) "Suneha_$cleaned" else fallback.nameWithoutExtension.ifEmpty { "Suneha_JKSSB_PDF" }
+    val base = if (cleaned.isNotEmpty()) "Suneha_$cleaned" else fallback.nameWithoutExtension.ifEmpty { "Suneha_Official_PDF" }
     return if (base.endsWith(".pdf", ignoreCase = true)) base else "$base.pdf"
 }
 
