@@ -418,6 +418,12 @@ fun SettingsScreen(
                                 displayName = "JKSSB — Advertisements",
                                 sourceUrl = "https://jkssb.nic.in/Advertisement.html",
                             ),
+                            OfficialSource(
+                                id = "jkpsc_whatsnew",
+                                siteKey = "jkpsc",
+                                displayName = "JKPSC — What's New & Notifications",
+                                sourceUrl = "https://jkpsc.nic.in/",
+                            ),
                         )
                     }
 

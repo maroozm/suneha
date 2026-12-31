@@ -11,9 +11,11 @@ import api, {
 } from "../.test-dist/index.js";
 import {
   BURST_MIN_COOLDOWN_SECONDS,
+  DYNAMIC_CONTENT_LENGTH_MIN_DELTA,
   SAME_SNAPSHOT_COOLDOWN_SECONDS,
   buildHeadFingerprint,
   evaluateHeadChange,
+  extractJkpscNidFromUrl,
   runHeadWatcher,
 } from "../.test-dist/watcher.js";
 
@@ -594,5 +596,138 @@ describe("multi-website and burst HEAD watcher", () => {
     );
     assert.equal(ev.changed, true);
     assert.equal(buildHeadFingerprint(ev), "lm=|etag=|len=250");
+  });
+
+  it("ignores tiny dynamic ASP.NET Content-Length jitter while triggering instantly on new JKPSC lookahead nids", async () => {
+    assert.equal(DYNAMIC_CONTENT_LENGTH_MIN_DELTA, 120);
+    assert.equal(
+      extractJkpscNidFromUrl("https://jkpsc.nic.in/Pdf/Downloader1.ashx?nid=18060&type=n"),
+      18060
+    );
+
+    // 2-byte ASP.NET counter drift (170041 -> 170043) on dynamic homepage must NOT false-trigger
+    const jitterEval = evaluateHeadChange(
+      { last_modified_header: null, last_etag: null, last_content_length: 170041 },
+      200,
+      new Headers({ "content-length": "170043" })
+    );
+    assert.equal(jitterEval.changed, false);
+    assert.equal(jitterEval.reason, "unchanged_dynamic_jitter");
+
+    const jkpscSource = {
+      id: "jkpsc_whatsnew",
+      site_key: "jkpsc",
+      display_name: "JKPSC",
+      source_url: "https://jkpsc.nic.in/",
+      last_modified_header: null,
+      last_etag: null,
+      last_content_length: 170041,
+      last_head_checked_at: null,
+      last_checked_at: null,
+      last_changed_at: null,
+      consecutive_failures: 0,
+      last_error: null,
+      enabled: 1,
+    };
+
+    const stateRows = new Map();
+    const db = createFakeDb({
+      all: async (sql) => {
+        if (sql.includes("FROM sources")) return { results: [jkpscSource] };
+        if (sql.includes("FROM notices") && sql.includes("site_key = 'jkpsc'")) {
+          return {
+            results: [
+              { official_url: "https://jkpsc.nic.in/Pdf/Downloader1.ashx?nid=18060&type=n" },
+            ],
+          };
+        }
+        return { results: [] };
+      },
+      first: async (sql, params) => {
+        if (sql.includes("FROM watcher_state")) return stateRows.get(params[0]) ?? null;
+        return null;
+      },
+      run: async (sql, params) => {
+        if (sql.includes("INSERT OR IGNORE INTO watcher_state")) {
+          const [key, updatedAt] = params;
+          if (!stateRows.has(key)) {
+            stateRows.set(key, {
+              key,
+              last_dispatched_at: null,
+              last_dispatch_reason: null,
+              last_dispatch_status: null,
+              updated_at: updatedAt,
+            });
+          }
+          return { success: true, meta: { changes: 1 } };
+        }
+        if (sql.includes("UPDATE watcher_state") && sql.includes("AND (")) {
+          const [nowIso, fingerprint, updatedAt, key] = params;
+          stateRows.set(key, {
+            key,
+            last_dispatched_at: nowIso,
+            last_dispatch_reason: fingerprint,
+            last_dispatch_status: null,
+            updated_at: updatedAt,
+          });
+          return { success: true, meta: { changes: 1 } };
+        }
+        return { success: true, meta: { changes: 1 } };
+      },
+    });
+
+    const originalFetch = globalThis.fetch;
+    const dispatchedBodies = [];
+    let publishedNid18062 = false;
+
+    globalThis.fetch = async (input, init) => {
+      const url = typeof input === "string" ? input : input.url;
+      if (url === "https://jkpsc.nic.in/") {
+        return new Response(null, {
+          status: 200,
+          headers: { "content-length": "170043" }, // +2 bytes jitter only
+        });
+      }
+      if (url.includes("Downloader1.ashx")) {
+        if (publishedNid18062 && url.includes("nid=18062")) {
+          return new Response(null, {
+            status: 200,
+            headers: {
+              "content-length": "512000",
+              "content-disposition": "attachment;filename=KAS Prelim Schedule 31_12_2026.pdf",
+            },
+          });
+        }
+        return new Response(null, { status: 200, headers: { "content-length": "0" } });
+      }
+      if (url.includes("api.github.com")) {
+        dispatchedBodies.push(JSON.parse(init.body));
+        return new Response(null, { status: 204 });
+      }
+      throw new Error(`Unexpected fetch URL: ${url}`);
+    };
+
+    try {
+      const env = {
+        ...makeEnv(db),
+        GITHUB_DISPATCH_TOKEN: "ghp_test",
+      };
+
+      // Tick 1: Only +2 byte jitter and no new nid -> 0 dispatches!
+      await runHeadWatcher(env, "*/3 * * * *");
+      assert.equal(dispatchedBodies.length, 0);
+
+      // Tick 2: JKPSC publishes nid=18062 (skipping deleted draft 18061) -> dispatches immediately!
+      publishedNid18062 = true;
+      await runHeadWatcher(env, "*/3 * * * *");
+      assert.equal(dispatchedBodies.length, 1);
+      assert.deepEqual(dispatchedBodies[0].inputs, {
+        limit: "15",
+        site: "jkpsc",
+        sources: "jkpsc_whatsnew",
+      });
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
   });
 });

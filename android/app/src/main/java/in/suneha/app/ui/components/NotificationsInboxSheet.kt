@@ -379,7 +379,7 @@ private fun InboxReminderRow(
         ?: formatDisplayDate(target.applyEndDate ?: target.eventDate, short = true)
         ?: "Scheduled"
     val cleanTitle = matchedNotice?.displayTitle
-        ?: stripLeadingSitePrefix(target.title, "jkssb")
+        ?: stripLeadingSitePrefix(target.title, target.siteKey.ifBlank { "jkssb" })
 
     Surface(
         modifier = Modifier

@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 from dotenv import load_dotenv
 
 DEFAULT_PDF_CACHE_AFTER_DATE = "2026-12-29"
-DEFAULT_MIN_NOTICE_DATE = "2026-04-01"
+DEFAULT_MIN_NOTICE_DATE = "2025-12-01"
 
 
 def normalize_cutoff_date(raw: str | None) -> str | None:

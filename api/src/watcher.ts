@@ -9,6 +9,10 @@ export const SAME_SNAPSHOT_COOLDOWN_SECONDS = 300; // 5 minutes
 // When a portal updates a second time during a burst (fingerprint changed), allow immediate next-tick dispatch.
 export const BURST_MIN_COOLDOWN_SECONDS = 60; // 1 minute
 export const DEFAULT_DISPATCH_LIMIT = "15";
+// Dynamic ASP.NET portals (e.g. jkpsc.nic.in) omit Last-Modified/ETag and drift by a few bytes per request;
+// require a real HTML row delta (>= 120 bytes) before treating homepage Content-Length alone as changed.
+export const DYNAMIC_CONTENT_LENGTH_MIN_DELTA = 120;
+export const JKPSC_LOOKAHEAD_STEPS = 4;
 const HEAD_TIMEOUT_MS = 10_000;
 const GITHUB_TIMEOUT_MS = 10_000;
 
@@ -141,6 +145,22 @@ export function evaluateHeadChange(
     source.last_content_length !== null &&
     remoteContentLength !== source.last_content_length
   ) {
+    const isDynamicHtml =
+      !remoteLastModified &&
+      !source.last_modified_header &&
+      !remoteEtag &&
+      !source.last_etag;
+    const byteDelta = Math.abs(remoteContentLength - source.last_content_length);
+    if (isDynamicHtml && byteDelta < DYNAMIC_CONTENT_LENGTH_MIN_DELTA) {
+      return {
+        changed: false,
+        reason: "unchanged_dynamic_jitter",
+        remoteLastModified,
+        remoteEtag,
+        remoteContentLength,
+        shouldBackfillContentLength: false,
+      };
+    }
     return {
       changed: true,
       reason: "content_length_changed",
@@ -180,6 +200,77 @@ interface ChangedSourceCandidate {
   fingerprint: string;
   stateKey: string;
   previousState: WatcherStateRow | null;
+}
+
+interface JkpscLookaheadHit {
+  highestNewNid: number;
+  pdfBytes: number;
+}
+
+export function extractJkpscNidFromUrl(url: string): number | null {
+  const match = url.match(/[?&]nid=(\d+)\b/i);
+  if (!match?.[1]) return null;
+  const parsed = Number.parseInt(match[1], 10);
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
+}
+
+async function probeJkpscNextNids(env: Env): Promise<JkpscLookaheadHit | null> {
+  const { results } = await env.DB.prepare(
+    `SELECT official_url
+     FROM notices
+     WHERE site_key = 'jkpsc' AND official_url LIKE '%nid=%'
+     ORDER BY length(official_url) DESC, official_url DESC
+     LIMIT 25`
+  )
+    .all<{ official_url: string }>()
+    .catch(() => ({ results: [] as Array<{ official_url: string }> }));
+
+  let maxKnownNid = 0;
+  for (const row of results) {
+    const nid = extractJkpscNidFromUrl(row.official_url);
+    if (nid !== null && nid > maxKnownNid) {
+      maxKnownNid = nid;
+    }
+  }
+  if (maxKnownNid <= 0) {
+    return null;
+  }
+
+  const probes = await Promise.all(
+    Array.from({ length: JKPSC_LOOKAHEAD_STEPS }, (_, idx) => {
+      const candidateNid = maxKnownNid + idx + 1;
+      const probeUrl = `https://jkpsc.nic.in/Pdf/Downloader1.ashx?nid=${candidateNid}&type=n`;
+      return fetch(probeUrl, {
+        method: "HEAD",
+        headers: {
+          "User-Agent": WATCHER_USER_AGENT,
+          "Cache-Control": "no-cache",
+        },
+        redirect: "follow",
+        signal: AbortSignal.timeout(HEAD_TIMEOUT_MS),
+        cf: { cacheTtl: 0 },
+      })
+        .then(async (resp) => {
+          await resp.body?.cancel();
+          if (resp.status !== 200) return null;
+          const len = parseContentLength(resp.headers.get("content-length")) ?? 0;
+          const cd = resp.headers.get("content-disposition") ?? "";
+          if (len > 0 || cd.toLowerCase().includes("filename")) {
+            return { nid: candidateNid, pdfBytes: len };
+          }
+          return null;
+        })
+        .catch(() => null);
+    })
+  );
+
+  const hits = probes.filter((item): item is { nid: number; pdfBytes: number } => item !== null);
+  if (hits.length === 0) return null;
+  hits.sort((a, b) => b.nid - a.nid);
+  return {
+    highestNewNid: hits[0]!.nid,
+    pdfBytes: hits[0]!.pdfBytes,
+  };
 }
 
 async function probeSourceHead(
@@ -236,6 +327,18 @@ async function probeSourceHead(
     }
 
     const evaluation = evaluateHeadChange(source, resp.status, resp.headers);
+    let changed = evaluation.changed;
+    let reason = evaluation.reason;
+    let fingerprint = buildHeadFingerprint(evaluation);
+
+    if (source.site_key === "jkpsc") {
+      const lookahead = await probeJkpscNextNids(env);
+      if (lookahead !== null) {
+        changed = true;
+        reason = `jkpsc_new_nid_${lookahead.highestNewNid}`;
+        fingerprint = `nid=${lookahead.highestNewNid}|len=${lookahead.pdfBytes}`;
+      }
+    }
 
     if (evaluation.shouldBackfillContentLength && evaluation.remoteContentLength !== null) {
       await env.DB.prepare(
@@ -259,17 +362,17 @@ async function probeSourceHead(
         source_id: source.id,
         site_key: source.site_key,
         status: resp.status,
-        changed: evaluation.changed,
-        reason: evaluation.reason,
+        changed,
+        reason,
         remote_last_modified: evaluation.remoteLastModified,
         remote_content_length: evaluation.remoteContentLength,
       },
-      changedCandidate: evaluation.changed
+      changedCandidate: changed
         ? {
             id: source.id,
             site_key: source.site_key,
-            reason: evaluation.reason,
-            fingerprint: buildHeadFingerprint(evaluation),
+            reason,
+            fingerprint,
           }
         : null,
     };

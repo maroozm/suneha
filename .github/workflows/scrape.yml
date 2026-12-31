@@ -50,7 +50,7 @@ concurrency:
 jobs:
   scrape:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: scraper
@@ -88,7 +88,7 @@ jobs:
           SUNEHA_INGEST_KEY: ${{ secrets.SUNEHA_INGEST_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           FCM_SERVICE_ACCOUNT_JSON: ${{ secrets.FCM_SERVICE_ACCOUNT_JSON }}
-          MIN_NOTICE_DATE: "2026-04-01"
+          MIN_NOTICE_DATE: "2025-12-01"
           PDF_CACHE_AFTER_DATE: "2026-12-29"
         run: |
           if [ -z "$SUNEHA_API_URL" ] || [ -z "$SUNEHA_INGEST_KEY" ]; then
