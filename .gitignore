@@ -20,9 +20,10 @@ __pycache__/
 dist/
 build/
 
-# Node / Cloudflare Wrangler
+# Node / Cloudflare Wrangler / Vercel
 node_modules/
 .wrangler/
+.vercel/
 .mf/
 .test-dist/
 npm-debug.log*

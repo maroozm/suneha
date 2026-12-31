@@ -3,4 +3,6 @@
 interface Env {
   INGEST_API_KEY: string;
   GITHUB_DISPATCH_TOKEN?: string;
+  INDIA_RELAY_URL?: string;
+  INDIA_RELAY_KEY?: string;
 }

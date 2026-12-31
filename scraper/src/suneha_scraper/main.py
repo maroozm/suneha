@@ -75,8 +75,17 @@ def run_dry_run(
     if do_summarize and not summarizer:
         logger.warning("GEMINI_API_KEY not set — falling back to deterministic summaries.")
 
-    with create_http_client(config.http_timeout_seconds) as http:
+    with (
+        create_http_client(config.http_timeout_seconds) as default_http,
+        create_http_client(
+            config.http_timeout_seconds,
+            proxy_url=config.india_http_proxy,
+            relay_url=config.india_relay_url,
+            relay_key=config.india_relay_key,
+        ) as india_http,
+    ):
         for adapter in adapters:
+            http = india_http if adapter.requires_indian_ip else default_http
             if since_date is not None or limit > adapter.max_scan_items:
                 adapter.max_scan_items = max(
                     adapter.max_scan_items,
@@ -214,14 +223,19 @@ def run_sync(
         # (e.g. Whatsnew.html and Advertisement.html) don't re-summarize the same notice twice.
         processed_in_run: set[str] = set()
         in_github_actions = os.getenv("GITHUB_ACTIONS", "").lower() == "true"
+        has_india_route = bool(
+            (config.india_relay_url and config.india_relay_key) or config.india_http_proxy
+        )
 
         with (
             create_http_client(config.http_timeout_seconds) as default_http,
             create_http_client(
                 config.http_timeout_seconds,
                 proxy_url=config.india_http_proxy,
+                relay_url=config.india_relay_url,
+                relay_key=config.india_relay_key,
                 connect_timeout_seconds=8.0
-                if (in_github_actions and not config.india_http_proxy)
+                if (in_github_actions and not has_india_route)
                 else 20.0,
             ) as india_http,
         ):
@@ -230,7 +244,7 @@ def run_sync(
                 unproxied_gh_geofence = bool(
                     adapter.requires_indian_ip
                     and in_github_actions
-                    and not config.india_http_proxy
+                    and not has_india_route
                 )
                 if since_date is not None or max_per_source > adapter.max_scan_items:
                     adapter.max_scan_items = max(

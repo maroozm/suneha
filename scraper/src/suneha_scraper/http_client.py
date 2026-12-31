@@ -63,14 +63,84 @@ class PdfDownloadResult:
     last_modified: str | None
 
 
+class IndiaRelayTransport(httpx.BaseTransport):
+    """Transparently tunnels GET/HEAD requests through the Vercel Mumbai (`bom1`) HTTPS relay.
+
+    Preserves canonical `https://jkpsc.nic.in/...` URLs at the caller layer so notice IDs,
+    `official_url` fields, and streaming PDF downloads work identically to direct connections.
+    """
+
+    def __init__(
+        self,
+        relay_url: str,
+        relay_key: str,
+        inner: httpx.BaseTransport | None = None,
+    ) -> None:
+        self._relay_url = relay_url.strip()
+        self._relay_key = relay_key.strip()
+        self._inner = inner or httpx.HTTPTransport()
+
+    def handle_request(self, request: httpx.Request) -> httpx.Response:
+        target_str = str(request.url)
+        sep = "&" if "?" in self._relay_url else "?"
+        relayed_url = f"{self._relay_url}{sep}url={quote(target_str, safe='')}"
+
+        fwd_headers: dict[str, str] = {
+            "Authorization": f"Bearer {self._relay_key}",
+            "User-Agent": request.headers.get("User-Agent", USER_AGENT),
+        }
+        for hdr in ("If-Modified-Since", "If-None-Match", "Cache-Control"):
+            val = request.headers.get(hdr)
+            if val:
+                fwd_headers[hdr] = val
+
+        relayed_req = httpx.Request(
+            method=request.method,
+            url=relayed_url,
+            headers=fwd_headers,
+            extensions=request.extensions,
+        )
+        resp = self._inner.handle_request(relayed_req)
+        upstream_cl = resp.headers.get("x-upstream-content-length")
+        if upstream_cl and (
+            "content-length" not in resp.headers
+            or (request.method.upper() == "HEAD" and resp.headers.get("content-length") == "0")
+        ):
+            raw_headers = [
+                (k, v)
+                for k, v in resp.headers.raw
+                if k.lower() != b"content-length"
+            ]
+            raw_headers.append((b"content-length", upstream_cl.encode("ascii")))
+            return httpx.Response(
+                status_code=resp.status_code,
+                headers=raw_headers,
+                stream=resp.stream,
+                extensions=resp.extensions,
+            )
+        return resp
+
+    def close(self) -> None:
+        self._inner.close()
+
+
 def create_http_client(
     timeout_seconds: float = 30.0,
     *,
     proxy_url: str | None = None,
+    relay_url: str | None = None,
+    relay_key: str | None = None,
     connect_timeout_seconds: float = 20.0,
 ) -> httpx.Client:
     ssl_ctx = build_ssl_context()
     timeout = httpx.Timeout(timeout_seconds, connect=connect_timeout_seconds)
+    if relay_url and relay_key:
+        return httpx.Client(
+            transport=IndiaRelayTransport(relay_url, relay_key),
+            timeout=timeout,
+            follow_redirects=True,
+            headers={"User-Agent": USER_AGENT},
+        )
     if proxy_url:
         return httpx.Client(
             proxy=proxy_url,

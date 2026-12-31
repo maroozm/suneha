@@ -13,6 +13,7 @@ export const DEFAULT_DISPATCH_LIMIT = "15";
 // require a real HTML row delta (>= 120 bytes) before treating homepage Content-Length alone as changed.
 export const DYNAMIC_CONTENT_LENGTH_MIN_DELTA = 120;
 export const JKPSC_LOOKAHEAD_STEPS = 4;
+export const INDIA_GEOFENCED_SITES: ReadonlySet<string> = new Set(["jkpsc"]);
 // Allow >= 25s so dual-stack Cloudflare edge fetches can fall back from broken .nic.in IPv6 AAAA records to IPv4.
 const HEAD_TIMEOUT_MS = 25_000;
 const GITHUB_TIMEOUT_MS = 10_000;
@@ -32,6 +33,38 @@ function parseContentLength(raw: string | null): number | null {
   if (!/^\d+$/.test(trimmed)) return null;
   const parsed = Number.parseInt(trimmed, 10);
   return Number.isSafeInteger(parsed) ? parsed : null;
+}
+
+export function extractEffectiveContentLength(headers: Headers): number | null {
+  return (
+    parseContentLength(headers.get("x-upstream-content-length")) ??
+    parseContentLength(headers.get("content-length"))
+  );
+}
+
+export function buildWatcherFetchTarget(
+  targetUrl: string,
+  siteKey: string,
+  baseHeaders: Record<string, string>,
+  env: Pick<Env, "INDIA_RELAY_URL" | "INDIA_RELAY_KEY">
+): { fetchUrl: string; headers: Record<string, string> } {
+  const relayUrl = env.INDIA_RELAY_URL?.trim();
+  const relayKey = env.INDIA_RELAY_KEY?.trim();
+  if (
+    relayUrl &&
+    relayKey &&
+    INDIA_GEOFENCED_SITES.has(siteKey.trim().toLowerCase())
+  ) {
+    const separator = relayUrl.includes("?") ? "&" : "?";
+    return {
+      fetchUrl: `${relayUrl}${separator}url=${encodeURIComponent(targetUrl)}`,
+      headers: {
+        ...baseHeaders,
+        Authorization: `Bearer ${relayKey}`,
+      },
+    };
+  }
+  return { fetchUrl: targetUrl, headers: baseHeaders };
 }
 
 export function buildHeadFingerprint(
@@ -64,7 +97,7 @@ export function evaluateHeadChange(
 ): HeadChangeEvaluation {
   const remoteLastModified = headers.get("last-modified");
   const remoteEtag = headers.get("etag");
-  const remoteContentLength = parseContentLength(headers.get("content-length"));
+  const remoteContentLength = extractEffectiveContentLength(headers);
 
   if (status === 304) {
     return {
@@ -240,13 +273,19 @@ async function probeJkpscNextNids(env: Env): Promise<JkpscLookaheadHit | null> {
   const probes = await Promise.all(
     Array.from({ length: JKPSC_LOOKAHEAD_STEPS }, (_, idx) => {
       const candidateNid = maxKnownNid + idx + 1;
-      const probeUrl = `https://jkpsc.nic.in/Pdf/Downloader1.ashx?nid=${candidateNid}&type=n`;
-      return fetch(probeUrl, {
-        method: "HEAD",
-        headers: {
+      const rawProbeUrl = `https://jkpsc.nic.in/Pdf/Downloader1.ashx?nid=${candidateNid}&type=n`;
+      const { fetchUrl, headers } = buildWatcherFetchTarget(
+        rawProbeUrl,
+        "jkpsc",
+        {
           "User-Agent": WATCHER_USER_AGENT,
           "Cache-Control": "no-cache",
         },
+        env
+      );
+      return fetch(fetchUrl, {
+        method: "HEAD",
+        headers,
         redirect: "follow",
         signal: AbortSignal.timeout(HEAD_TIMEOUT_MS),
         cf: { cacheTtl: 0 },
@@ -254,7 +293,7 @@ async function probeJkpscNextNids(env: Env): Promise<JkpscLookaheadHit | null> {
         .then(async (resp) => {
           await resp.body?.cancel();
           if (resp.status !== 200) return null;
-          const len = parseContentLength(resp.headers.get("content-length")) ?? 0;
+          const len = extractEffectiveContentLength(resp.headers) ?? 0;
           const cd = resp.headers.get("content-disposition") ?? "";
           if (len > 0 || cd.toLowerCase().includes("filename")) {
             return { nid: candidateNid, pdfBytes: len };
@@ -295,9 +334,15 @@ async function probeSourceHead(
   }
 
   try {
-    const resp = await fetch(source.source_url, {
+    const { fetchUrl, headers } = buildWatcherFetchTarget(
+      source.source_url,
+      source.site_key,
+      reqHeaders,
+      env
+    );
+    const resp = await fetch(fetchUrl, {
       method: "HEAD",
-      headers: reqHeaders,
+      headers,
       redirect: "follow",
       signal: AbortSignal.timeout(HEAD_TIMEOUT_MS),
       cf: { cacheTtl: 0 },
