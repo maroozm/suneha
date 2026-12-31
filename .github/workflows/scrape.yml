@@ -88,6 +88,7 @@ jobs:
           SUNEHA_INGEST_KEY: ${{ secrets.SUNEHA_INGEST_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           FCM_SERVICE_ACCOUNT_JSON: ${{ secrets.FCM_SERVICE_ACCOUNT_JSON }}
+          INDIA_HTTP_PROXY: ${{ secrets.INDIA_HTTP_PROXY }}
           MIN_NOTICE_DATE: "2025-12-01"
           PDF_CACHE_AFTER_DATE: "2026-12-29"
         run: |

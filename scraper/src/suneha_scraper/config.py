@@ -51,6 +51,7 @@ class ScraperConfig:
     max_pdf_bytes: int
     http_timeout_seconds: float
     request_delay_seconds: float
+    india_http_proxy: str | None = None
 
     @classmethod
     def from_env(cls) -> ScraperConfig:
@@ -71,4 +72,5 @@ class ScraperConfig:
             max_pdf_bytes=max_pdf_mb * 1024 * 1024,
             http_timeout_seconds=float(os.getenv("HTTP_TIMEOUT_SECONDS", "30")),
             request_delay_seconds=float(os.getenv("REQUEST_DELAY_SECONDS", "0.5")),
+            india_http_proxy=os.getenv("INDIA_HTTP_PROXY", "").strip() or None,
         )

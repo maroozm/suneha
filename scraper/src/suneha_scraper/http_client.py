@@ -63,14 +63,28 @@ class PdfDownloadResult:
     last_modified: str | None
 
 
-def create_http_client(timeout_seconds: float = 30.0) -> httpx.Client:
+def create_http_client(
+    timeout_seconds: float = 30.0,
+    *,
+    proxy_url: str | None = None,
+    connect_timeout_seconds: float = 20.0,
+) -> httpx.Client:
     ssl_ctx = build_ssl_context()
+    timeout = httpx.Timeout(timeout_seconds, connect=connect_timeout_seconds)
+    if proxy_url:
+        return httpx.Client(
+            proxy=proxy_url,
+            verify=ssl_ctx,
+            timeout=timeout,
+            follow_redirects=True,
+            headers={"User-Agent": USER_AGENT},
+        )
     # Force IPv4 (0.0.0.0) because some .nic.in portals (e.g. jkpsc.nic.in) publish broken IPv6
     # AAAA records that hang 16s or raise Errno 101 while IPv4 connects in <1s.
     transport = httpx.HTTPTransport(verify=ssl_ctx, local_address="0.0.0.0")
     return httpx.Client(
         transport=transport,
-        timeout=httpx.Timeout(timeout_seconds, connect=20.0),
+        timeout=timeout,
         follow_redirects=True,
         headers={"User-Agent": USER_AGENT},
     )
