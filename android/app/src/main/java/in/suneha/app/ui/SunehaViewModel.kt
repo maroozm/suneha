@@ -596,7 +596,14 @@ class SunehaViewModel(
 
     fun closeArchive() {
         savedStateHandle[KEY_IS_ARCHIVE_OPEN] = false
-        _uiState.update { it.copy(isArchiveOpen = false) }
+        val resetFilter = if (_uiState.value.selectedFilter == "open") "all" else _uiState.value.selectedFilter
+        savedStateHandle[KEY_SELECTED_FILTER] = resetFilter
+        _uiState.update {
+            it.copy(
+                isArchiveOpen = false,
+                selectedFilter = resetFilter,
+            )
+        }
     }
 
     fun markNoticeRead(noticeId: String) {

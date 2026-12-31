@@ -382,8 +382,19 @@ private fun SunehaAppShell(
                 onToggleSearch = vm::toggleSearch,
                 onSearchQueryChange = vm::updateSearchQuery,
                 onOpenInbox = { isInboxOpen = true },
-                onOpenArchive = { vm.openArchive() },
-                onCloseArchive = vm::closeArchive,
+                onOpenOpenForms = {
+                    expandedNoticeId = null
+                    vm.openArchive(initialFilter = "open")
+                },
+                onOpenArchive = {
+                    expandedNoticeId = null
+                    val nextFilter = if (uiState.selectedFilter == "open") "all" else null
+                    vm.openArchive(initialFilter = nextFilter)
+                },
+                onCloseArchive = {
+                    expandedNoticeId = null
+                    vm.closeArchive()
+                },
                 onJumpToDates = {
                     expandedNoticeId = null
                     currentTab = SunehaDockTab.DATES

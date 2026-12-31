@@ -131,6 +131,7 @@ fun HomeScreen(
     onToggleSearch: () -> Unit,
     onSearchQueryChange: (String) -> Unit,
     onOpenInbox: () -> Unit,
+    onOpenOpenForms: () -> Unit,
     onOpenArchive: () -> Unit,
     onCloseArchive: () -> Unit,
     onJumpToDates: () -> Unit,
@@ -209,6 +210,7 @@ fun HomeScreen(
             }
     }
 
+    val isOpenFormsView = uiState.isArchiveOpen && uiState.selectedFilter == "open"
     val activeSegment = if (uiState.selectedFilter in setOf("all", "advertisement", "selection", "exam")) {
         uiState.selectedFilter
     } else {
@@ -232,6 +234,7 @@ fun HomeScreen(
         uiState.searchResults,
         uiState.activeServerQuery,
         uiState.isArchiveOpen,
+        isOpenFormsView,
         activePortal,
         activeSegment,
         trimmedQuery,
@@ -269,15 +272,32 @@ fun HomeScreen(
             uiState.notices
         }
 
-        baseList.filter { item ->
+        val filteredList = baseList.filter { item ->
             val portalOk = activePortal == null || item.siteKey.trim().lowercase(Locale.ROOT) == activePortal
-            val categoryOk = if (uiState.isArchiveOpen) {
-                matchesCategorySegment(item, activeSegment)
-            } else {
-                true
+            val categoryOk = when {
+                isOpenFormsView -> matchesCategorySegment(item, "open")
+                uiState.isArchiveOpen -> matchesCategorySegment(item, activeSegment)
+                else -> true
             }
             portalOk && categoryOk
         }
+
+        if (isOpenFormsView) {
+            filteredList.sortedBy { it.applyEndDate ?: "9999-99-99" }
+        } else {
+            filteredList
+        }
+    }
+
+    val archiveListState = rememberLazyListState()
+    val activeListState = if (showArchiveOrSearchResults) archiveListState else listState
+
+    var prevArchiveOpen by rememberSaveable { mutableStateOf(uiState.isArchiveOpen) }
+    LaunchedEffect(uiState.isArchiveOpen) {
+        if (uiState.isArchiveOpen && !prevArchiveOpen) {
+            archiveListState.scrollToItem(0)
+        }
+        prevArchiveOpen = uiState.isArchiveOpen
     }
 
     var prevSearchOpen by remember { mutableStateOf(uiState.isSearchOpen) }
@@ -298,7 +318,7 @@ fun HomeScreen(
         }
     }
 
-    val canPaginate = showArchiveOrSearchResults && if (isSearchMode) {
+    val canPaginate = showArchiveOrSearchResults && !isOpenFormsView && if (isSearchMode) {
         uiState.searchHasMore && !uiState.isSearching && !uiState.isLoadingMoreSearch && uiState.searchError == null
     } else {
         uiState.hasMore && !uiState.isLoading && !uiState.isRefreshing && !uiState.isLoadingMore
@@ -310,11 +330,11 @@ fun HomeScreen(
     }
     val loadMoreError = if (isSearchMode) null else uiState.loadMoreError
 
-    val lastVisibleIndex by remember(listState) {
-        derivedStateOf { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }
+    val lastVisibleIndex by remember(activeListState) {
+        derivedStateOf { activeListState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }
     }
-    val totalListItems by remember(listState) {
-        derivedStateOf { listState.layoutInfo.totalItemsCount }
+    val totalListItems by remember(activeListState) {
+        derivedStateOf { activeListState.layoutInfo.totalItemsCount }
     }
 
     LaunchedEffect(
@@ -381,7 +401,7 @@ fun HomeScreen(
                     }
                     Spacer(Modifier.width(10.dp))
                     Text(
-                        text = "Archive",
+                        text = if (isOpenFormsView) "Open Forms" else "Archive",
                         style = MaterialTheme.typography.headlineMedium,
                         fontWeight = FontWeight.Bold,
                         color = colors.ink,
@@ -436,7 +456,7 @@ fun HomeScreen(
             modifier = Modifier.fillMaxSize(),
         ) {
             LazyColumn(
-                state = listState,
+                state = activeListState,
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(
                     top = 4.dp,
@@ -487,11 +507,18 @@ fun HomeScreen(
                                 }
                             }
 
-                            if (uiState.isArchiveOpen) {
+                            if (uiState.isArchiveOpen && !isOpenFormsView) {
                                 FourColumnSegmentSwitcher(
                                     segments = ARCHIVE_SEGMENTS,
                                     selectedId = activeSegment,
                                     onSelect = onSelectFilter,
+                                )
+                            } else if (isOpenFormsView) {
+                                Text(
+                                    text = "${archiveOrSearchList.size} active recruitment window(s) · sorted by closing date",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = colors.secondaryInk,
+                                    modifier = Modifier.padding(horizontal = 4.dp),
                                 )
                             }
 
@@ -578,7 +605,7 @@ fun HomeScreen(
                                     .padding(horizontal = 16.dp)
                                     .height(IntrinsicSize.Min),
                             ) {
-                                // Left Bento: Open forms
+                                // Left Bento: Open forms (opens dedicated Open Forms list sorted by closing date)
                                 Surface(
                                     shape = RoundedCornerShape(22.dp),
                                     color = colors.bentoWashA,
@@ -588,7 +615,7 @@ fun HomeScreen(
                                         .fillMaxHeight()
                                         .heightIn(min = 108.dp)
                                         .clip(RoundedCornerShape(22.dp))
-                                        .clickable(onClick = onJumpToDates),
+                                        .clickable(onClick = onOpenOpenForms),
                                 ) {
                                     Column(
                                         modifier = Modifier
