@@ -1,0 +1,195 @@
+<svg width="1024" height="1024" viewBox="0 0 1024 1024" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <clipPath id="squircleClip"><path d="M 229.07 0.00 L 794.93 0.00 C 926.21 0.00, 1024.00 97.79, 1024.00 229.07 L 1024.00 794.93 C 1024.00 926.21, 926.21 1024.00, 794.93 1024.00 L 229.07 1024.00 C 97.79 1024.00, 0.00 926.21, 0.00 794.93 L 0.00 229.07 C 0.00 97.79, 97.79 0.00, 229.07 0.00 Z"/></clipPath>
+
+    <!-- Exact Swan Icon Periwinkle-to-Powder-Sky Gradient -->
+    <linearGradient id="swanSkyBg" x1="560" y1="0" x2="420" y2="1024" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#4A68CA"/>
+      <stop offset="30%" stop-color="#5B7AD4"/>
+      <stop offset="65%" stop-color="#7697E3"/>
+      <stop offset="100%" stop-color="#97B8EE"/>
+    </linearGradient>
+
+    <radialGradient id="skyAmbient" cx="54%" cy="46%" r="58%">
+      <stop offset="0%" stop-color="#B8D2FF" stop-opacity="0.22"/>
+      <stop offset="62%" stop-color="#6A8CE0" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#4967C9" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Subtle warm apricot-peach kissed glowing speed beams (sunlit white core + soft warm halo!) -->
+    <linearGradient id="beamGlowHero" x1="50%" y1="0%" x2="50%" y2="100%">
+      <stop offset="0%" stop-color="#FFD4BA" stop-opacity="0.48"/>
+      <stop offset="22%" stop-color="#FFD3B6" stop-opacity="0.86"/>
+      <stop offset="50%" stop-color="#FFE6D4" stop-opacity="0.94"/>
+      <stop offset="80%" stop-color="#F8C8AE" stop-opacity="0.84"/>
+      <stop offset="100%" stop-color="#E8C6D4" stop-opacity="0.44"/>
+    </linearGradient>
+    <linearGradient id="beamCoreHero" x1="50%" y1="0%" x2="50%" y2="100%">
+      <stop offset="0%" stop-color="#FFFBF7" stop-opacity="0.72"/>
+      <stop offset="20%" stop-color="#FFFDFB" stop-opacity="0.98"/>
+      <stop offset="50%" stop-color="#FFFFFF" stop-opacity="1"/>
+      <stop offset="82%" stop-color="#FFF8F2" stop-opacity="0.98"/>
+      <stop offset="100%" stop-color="#FFF4EC" stop-opacity="0.68"/>
+    </linearGradient>
+    <linearGradient id="beamFlankGlow" x1="50%" y1="0%" x2="50%" y2="100%">
+      <stop offset="0%" stop-color="#F4C7B4" stop-opacity="0"/>
+      <stop offset="18%" stop-color="#FFD4B8" stop-opacity="0.74"/>
+      <stop offset="52%" stop-color="#FFEADC" stop-opacity="0.90"/>
+      <stop offset="84%" stop-color="#F4C5AE" stop-opacity="0.66"/>
+      <stop offset="100%" stop-color="#E0C4D8" stop-opacity="0"/>
+    </linearGradient>
+
+    <linearGradient id="slipLeftGrad" x1="250" y1="600" x2="0" y2="850" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F2DFDE" stop-opacity="0.24"/>
+      <stop offset="55%" stop-color="#D4DEF9" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#B2D1FA" stop-opacity="0.06"/>
+    </linearGradient>
+    <linearGradient id="slipRightGrad" x1="560" y1="740" x2="400" y2="1024" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#E8D7DF" stop-opacity="0.22"/>
+      <stop offset="60%" stop-color="#C6D9FA" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#A8C8F5" stop-opacity="0.04"/>
+    </linearGradient>
+
+    <!-- Porcelain Wings with whisper-soft swan-neck pearl iridescence -->
+    <linearGradient id="leftWingPorcelain" x1="820" y1="185" x2="150" y2="570" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="44%" stop-color="#FAF9FF"/>
+      <stop offset="82%" stop-color="#F1F2FC"/>
+      <stop offset="100%" stop-color="#EAEBF9"/>
+    </linearGradient>
+
+    <linearGradient id="rightWingPorcelain" x1="820" y1="190" x2="540" y2="780" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="36%" stop-color="#F4F6FF"/>
+      <stop offset="72%" stop-color="#E6EBFC"/>
+      <stop offset="100%" stop-color="#DCE4FA"/>
+    </linearGradient>
+
+    <!-- Interior Central Valley: Swan-neck warm apricot-peach -> soft iridescent blush -> periwinkle sky! -->
+    <linearGradient id="valleyWallGrad" x1="810" y1="205" x2="325" y2="785" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#7592E2"/>
+      <stop offset="28%" stop-color="#8B9DE4"/>
+      <stop offset="56%" stop-color="#BEABD8"/>
+      <stop offset="78%" stop-color="#E3BDBB"/>
+      <stop offset="100%" stop-color="#F4CEB8"/>
+    </linearGradient>
+
+    <!-- Subtle warm sunset bounce glow tucked along the interior crease -->
+    <radialGradient id="valleyWarmBounce" cx="42%" cy="76%" r="58%">
+      <stop offset="0%" stop-color="#FFB990" stop-opacity="0.44"/>
+      <stop offset="45%" stop-color="#F2B8B0" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#7592E2" stop-opacity="0"/>
+    </radialGradient>
+
+    <linearGradient id="valleyAOGrad" x1="392" y1="676" x2="290" y2="625" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#4A56B8" stop-opacity="0.34"/>
+      <stop offset="45%" stop-color="#7879CC" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#89AAF0" stop-opacity="0"/>
+    </linearGradient>
+
+    <!-- Deep underside cavity with subtle warm plum-amber reflected light deep in the corner -->
+    <linearGradient id="cavityShadowGrad" x1="396" y1="686" x2="478" y2="768" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#25368F"/>
+      <stop offset="48%" stop-color="#4B58B8"/>
+      <stop offset="82%" stop-color="#8E79BC"/>
+      <stop offset="100%" stop-color="#C89AA8"/>
+    </linearGradient>
+
+    <linearGradient id="lipCoolGrad" x1="132" y1="563" x2="645" y2="790" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#E5E4F7"/>
+      <stop offset="50%" stop-color="#C9C5EA"/>
+      <stop offset="100%" stop-color="#D6DCF8"/>
+    </linearGradient>
+
+    <linearGradient id="keelRibbonGrad" x1="276" y1="623" x2="398" y2="824" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#E0D5EC"/>
+      <stop offset="55%" stop-color="#E9CEC9"/>
+      <stop offset="100%" stop-color="#F6DFD2"/>
+    </linearGradient>
+
+    <linearGradient id="glassRimOuterGrad" x1="512" y1="0" x2="512" y2="1024" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.58"/>
+      <stop offset="35%" stop-color="#DFEAFF" stop-opacity="0.22"/>
+      <stop offset="70%" stop-color="#E8E4F8" stop-opacity="0.24"/>
+      <stop offset="100%" stop-color="#FFF5EE" stop-opacity="0.52"/>
+    </linearGradient>
+    <linearGradient id="glassRimCrispGrad" x1="512" y1="0" x2="512" y2="1024" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.72"/>
+      <stop offset="50%" stop-color="#ECEEFF" stop-opacity="0.26"/>
+      <stop offset="100%" stop-color="#FFF8F2" stop-opacity="0.60"/>
+    </linearGradient>
+
+    <filter id="beamBlurWide" x="-200%" y="-10%" width="500%" height="120%"><feGaussianBlur stdDeviation="16"/></filter>
+    <filter id="beamBlurCore" x="-200%" y="-10%" width="500%" height="120%"><feGaussianBlur stdDeviation="3.5"/></filter>
+    <filter id="beamBlurThin" x="-200%" y="-10%" width="500%" height="120%"><feGaussianBlur stdDeviation="2.5"/></filter>
+    <filter id="kiteShadowBlur" x="-120%" y="-120%" width="340%" height="340%"><feGaussianBlur stdDeviation="26"/></filter>
+    <filter id="kiteShadowTight" x="-120%" y="-120%" width="340%" height="340%"><feGaussianBlur stdDeviation="10"/></filter>
+    <filter id="rimSoftBlur" x="-10%" y="-10%" width="120%" height="120%"><feGaussianBlur stdDeviation="8"/></filter>
+  </defs>
+
+  <g id="Suneha App Icon V5-A" clip-path="url(#squircleClip)">
+    <g id="Swan Sky Background">
+      <rect width="1024" height="1024" fill="url(#swanSkyBg)"/>
+      <rect width="1024" height="1024" fill="url(#skyAmbient)"/>
+    </g>
+
+    <g id="Full-Span 45deg Speed Tracks" transform="rotate(45 512 512)">
+      <g id="Beam Top-Left Flank" opacity="0.94">
+        <rect x="372" y="-220" width="22" height="1460" rx="11" fill="url(#beamFlankGlow)" filter="url(#beamBlurWide)"/>
+        <rect x="379" y="-180" width="7" height="1380" rx="3.5" fill="url(#beamCoreHero)" filter="url(#beamBlurThin)"/>
+      </g>
+      <g id="Beam Center Hero" opacity="0.98">
+        <rect x="488" y="-260" width="44" height="1540" rx="22" fill="url(#beamGlowHero)" filter="url(#beamBlurWide)"/>
+        <rect x="501" y="-240" width="17" height="1500" rx="8.5" fill="url(#beamCoreHero)" filter="url(#beamBlurCore)"/>
+      </g>
+      <g id="Beam Lower-Right Flank" opacity="0.86">
+        <rect x="610" y="-200" width="20" height="1420" rx="10" fill="url(#beamFlankGlow)" filter="url(#beamBlurWide)"/>
+        <rect x="617" y="-160" width="6" height="1340" rx="3" fill="url(#beamCoreHero)" filter="url(#beamBlurThin)"/>
+      </g>
+    </g>
+
+    <g id="Slipstream Wake Ribbons">
+      <path id="Wake Left Wing" d="M 137.00 574.00 L 271.00 633.00 L 0.00 910.00 L 0.00 748.00 Z" fill="url(#slipLeftGrad)"/>
+      <path id="Wake Right Wing" d="M 488.00 725.00 L 640.00 793.00 L 504.00 1024.00 L 336.00 1024.00 Z" fill="url(#slipRightGrad)"/>
+      <line x1="137.0" y1="574.0" x2="0" y2="748" stroke="#FFF4EC" stroke-opacity="0.22" stroke-width="1.5"/>
+      <line x1="640.0" y1="793.0" x2="504" y2="1024" stroke="#FFF4EC" stroke-opacity="0.18" stroke-width="1.5"/>
+    </g>
+
+    <g id="Contact Shadows">
+      <g transform="translate(16 32)" opacity="0.44">
+        <path d="M 836.00 178.00 L 640.00 793.00 L 488.00 725.00 L 392.00 827.00 L 271.00 633.00 L 137.00 574.00 Z" fill="#263D94" filter="url(#kiteShadowBlur)"/>
+      </g>
+      <g transform="translate(8 14)" opacity="0.28">
+        <path d="M 398.00 687.00 L 640.00 793.00 L 625.00 795.00 L 397.00 818.00 Z" fill="#21368A" filter="url(#kiteShadowTight)"/>
+      </g>
+    </g>
+
+    <g id="Sculpted 3D Kite">
+      <g id="Central Valley (Warm Subsurface)">
+        <path id="Valley Base" d="M 836.00 178.00 L 276.00 623.00 L 392.00 824.00 L 392.00 676.00 Z" fill="url(#valleyWallGrad)"/>
+        <path id="Valley Warm Bounce" d="M 836.00 178.00 L 276.00 623.00 L 392.00 824.00 L 392.00 676.00 Z" fill="url(#valleyWarmBounce)"/>
+        <path id="Valley Crease AO" d="M 836.00 178.00 L 276.00 623.00 L 392.00 824.00 L 392.00 676.00 Z" fill="url(#valleyAOGrad)"/>
+      </g>
+      <path id="Underside Cavity" d="M 398.00 687.00 L 398.00 816.00 L 488.00 725.00 Z" fill="url(#cavityShadowGrad)"/>
+      <g id="3D Porcelain Bevel Edges">
+        <path id="Left Wing Edge Thickness" d="M 132.00 563.00 L 276.00 623.00 L 271.00 633.00 L 137.00 574.00 Z" fill="url(#lipCoolGrad)"/>
+        <path id="Keel Continuous Ribbon" d="M 276.00 623.00 L 392.00 824.00 L 392.00 676.00 L 398.00 687.00 L 398.00 821.00 L 392.00 827.00 L 385.00 824.00 L 271.00 633.00 Z" fill="url(#keelRibbonGrad)"/>
+        <path id="Right Wing Edge Thickness" d="M 392.00 676.00 L 645.00 780.00 L 640.00 793.00 L 398.00 687.00 Z" fill="url(#lipCoolGrad)"/>
+      </g>
+      <g id="Top Wing Planes">
+        <path id="Upper-Left Wing" d="M 836.00 178.00 L 132.00 563.00 L 276.00 623.00 Z" fill="url(#leftWingPorcelain)"/>
+        <path id="Lower-Right Wing" d="M 836.00 178.00 L 392.00 676.00 L 645.00 780.00 Z" fill="url(#rightWingPorcelain)"/>
+      </g>
+      <g id="Specular Bevel Highlights">
+        <line x1="836.0" y1="178.0" x2="132.0" y2="563.0" stroke="#FFFFFF" stroke-width="3.5" stroke-linecap="round"/>
+        <line x1="132.0" y1="563.0" x2="276.0" y2="623.0" stroke="#FFFBF7" stroke-width="3" stroke-linecap="round" opacity="0.92"/>
+        <line x1="836.0" y1="178.0" x2="276.0" y2="623.0" stroke="#F6E6E2" stroke-width="2.5" stroke-linecap="round" opacity="0.88"/>
+        <line x1="836.0" y1="178.0" x2="392.0" y2="676.0" stroke="#FFFDFB" stroke-width="4" stroke-linecap="round"/>
+        <line x1="392.0" y1="676.0" x2="645.0" y2="780.0" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round" opacity="0.94"/>
+        <line x1="836.0" y1="178.0" x2="645.0" y2="780.0" stroke="#FFFFFF" stroke-width="3.5" stroke-linecap="round" opacity="0.95"/>
+        <path d="M 276.0 623.0 L 392.0 824.0 L 392.0 676.0" stroke="#FFF3EB" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" opacity="0.90" fill="none"/>
+      </g>
+    </g>
+    <path id="Subtle Squircle Rim" d="M 229.07 0.00 L 794.93 0.00 C 926.21 0.00, 1024.00 97.79, 1024.00 229.07 L 1024.00 794.93 C 1024.00 926.21, 926.21 1024.00, 794.93 1024.00 L 229.07 1024.00 C 97.79 1024.00, 0.00 926.21, 0.00 794.93 L 0.00 229.07 C 0.00 97.79, 97.79 0.00, 229.07 0.00 Z" stroke="#D6E4FF" stroke-opacity="0.18" stroke-width="3" fill="none"/>
+  </g>
+</svg>

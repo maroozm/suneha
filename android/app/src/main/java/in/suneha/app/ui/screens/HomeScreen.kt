@@ -61,10 +61,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalFocusManager
@@ -411,33 +411,45 @@ fun HomeScreen(
                 } else {
                     Box(
                         modifier = Modifier
-                            .size(34.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(
-                                Brush.verticalGradient(
-                                    colors = listOf(
-                                        Color(0xFF02010E),
-                                        Color(0xFF101186),
-                                        Color(0xFF2232FA),
-                                    ),
-                                ),
-                            ),
+                            .size(38.dp)
+                            .clip(RoundedCornerShape(11.dp)),
                         contentAlignment = Alignment.Center,
                     ) {
                         Image(
+                            painter = painterResource(id = R.drawable.ic_launcher_background),
+                            contentDescription = null,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .scale(1.42f),
+                        )
+                        Image(
                             painter = painterResource(id = R.drawable.ic_launcher_foreground),
-                            contentDescription = "Suneha Kangri icon",
-                            modifier = Modifier.size(30.dp),
+                            contentDescription = "Suneha icon",
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .scale(1.42f),
                         )
                     }
                     Spacer(Modifier.width(10.dp))
-                    Text(
-                        text = "Suneha",
-                        style = MaterialTheme.typography.headlineMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = colors.ink,
-                        maxLines = 1,
-                    )
+                    Column(modifier = Modifier.weight(1f, fill = false)) {
+                        Text(
+                            text = "Suneha",
+                            style = MaterialTheme.typography.headlineMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = colors.ink,
+                            maxLines = 1,
+                        )
+                        if (prefs.userName.isNotBlank()) {
+                            Text(
+                                text = "Hi, ${prefs.userName}",
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.Medium,
+                                color = colors.secondaryInk,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
                 }
             }
 
@@ -794,33 +806,12 @@ fun HomeScreen(
                                         modifier = Modifier.padding(14.dp),
                                         verticalArrangement = Arrangement.spacedBy(8.dp),
                                     ) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            Text(
-                                                text = "Action required",
-                                                style = MaterialTheme.typography.titleMedium,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = colors.groupedCardInk,
-                                            )
-                                            Surface(
-                                                shape = RoundedCornerShape(999.dp),
-                                                color = colors.elevated,
-                                                modifier = Modifier
-                                                    .clip(RoundedCornerShape(999.dp))
-                                                    .clickable(onClick = onJumpToDates),
-                                            ) {
-                                                Text(
-                                                    text = "View all ›",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    color = colors.ink,
-                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                                )
-                                            }
-                                        }
+                                        Text(
+                                            text = "Action required",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = colors.groupedCardInk,
+                                        )
 
                                         actionRequiredItems.take(3).forEach { item ->
                                             val itemVisual = CategoryVisuals.forCategory(item.category)

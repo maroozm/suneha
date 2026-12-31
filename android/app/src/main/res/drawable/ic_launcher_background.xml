@@ -3,22 +3,145 @@
     xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
-    android:viewportWidth="108"
-    android:viewportHeight="108">
-    <path android:pathData="M0,0h108v108h-108z">
+    android:viewportWidth="1024"
+    android:viewportHeight="1024">
+
+    <!-- Exact Swan Periwinkle-to-Powder-Sky Gradient -->
+    <path android:pathData="M0,0 H1024 V1024 H0 Z">
         <aapt:attr name="android:fillColor">
             <gradient
                 android:type="linear"
-                android:startX="46"
+                android:startX="560"
                 android:startY="0"
-                android:endX="62"
-                android:endY="108">
-                <item android:color="#FF02010E" android:offset="0.0" />
-                <item android:color="#FF05041C" android:offset="0.25" />
-                <item android:color="#FF101186" android:offset="0.52" />
-                <item android:color="#FF2122E0" android:offset="0.78" />
-                <item android:color="#FF2232FA" android:offset="1.0" />
+                android:endX="420"
+                android:endY="1024">
+                <item android:color="#FF4A68CA" android:offset="0.0" />
+                <item android:color="#FF5B7AD4" android:offset="0.30" />
+                <item android:color="#FF7697E3" android:offset="0.65" />
+                <item android:color="#FF97B8EE" android:offset="1.0" />
             </gradient>
         </aapt:attr>
     </path>
+
+    <!-- Soft Atmospheric Sky Ambient Glow -->
+    <path android:pathData="M0,0 H1024 V1024 H0 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="radial"
+                android:centerX="553"
+                android:centerY="471"
+                android:gradientRadius="594">
+                <item android:color="#38B8D2FF" android:offset="0.0" />
+                <item android:color="#0F6A8CE0" android:offset="0.62" />
+                <item android:color="#004967C9" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Full-Span 45-Degree Glowing Warm Champagne-Peach Beams aligned to adaptive foreground kite -->
+    <group
+        android:pivotX="512"
+        android:pivotY="512"
+        android:scaleX="0.65"
+        android:scaleY="0.65"
+        android:translateX="8"
+        android:translateY="-4">
+        <group
+            android:pivotX="512"
+            android:pivotY="512"
+            android:rotation="45">
+
+            <!-- Beam 1: Top-Left Flank (cx=382.5, silky cross-axis glow gradient) -->
+            <path android:pathData="M346,-800 H419 V1824 H346 Z">
+                <aapt:attr name="android:fillColor">
+                    <gradient
+                        android:type="linear"
+                        android:startX="346"
+                        android:startY="512"
+                        android:endX="419"
+                        android:endY="512">
+                        <item android:color="#00FFD4B8" android:offset="0.0" />
+                        <item android:color="#40FFD4B8" android:offset="0.28" />
+                        <item android:color="#C8FFEADC" android:offset="0.44" />
+                        <item android:color="#F8FFFDFB" android:offset="0.50" />
+                        <item android:color="#C8FFEADC" android:offset="0.56" />
+                        <item android:color="#40FFD4B8" android:offset="0.72" />
+                        <item android:color="#00FFD4B8" android:offset="1.0" />
+                    </gradient>
+                </aapt:attr>
+            </path>
+
+            <!-- Beam 2: Hero Center Beam (cx=509.5, wide warm peach bloom + crisp sunlit white core) -->
+            <path android:pathData="M446,-800 H573 V1824 H446 Z">
+                <aapt:attr name="android:fillColor">
+                    <gradient
+                        android:type="linear"
+                        android:startX="446"
+                        android:startY="512"
+                        android:endX="573"
+                        android:endY="512">
+                        <item android:color="#00FFD3B6" android:offset="0.0" />
+                        <item android:color="#38FFD3B6" android:offset="0.22" />
+                        <item android:color="#A8FFE6D4" android:offset="0.37" />
+                        <item android:color="#F5FFFBF7" android:offset="0.46" />
+                        <item android:color="#FFFFFFFF" android:offset="0.50" />
+                        <item android:color="#F5FFFBF7" android:offset="0.54" />
+                        <item android:color="#A8FFE6D4" android:offset="0.63" />
+                        <item android:color="#38FFD3B6" android:offset="0.78" />
+                        <item android:color="#00FFD3B6" android:offset="1.0" />
+                    </gradient>
+                </aapt:attr>
+            </path>
+
+            <!-- Beam 3: Lower-Right Flank (cx=620, slender warm glow) -->
+            <path android:pathData="M586,-800 H654 V1824 H586 Z">
+                <aapt:attr name="android:fillColor">
+                    <gradient
+                        android:type="linear"
+                        android:startX="586"
+                        android:startY="512"
+                        android:endX="654"
+                        android:endY="512">
+                        <item android:color="#00F4C5AE" android:offset="0.0" />
+                        <item android:color="#34FFD4B8" android:offset="0.28" />
+                        <item android:color="#B4FFEADC" android:offset="0.44" />
+                        <item android:color="#EBFFFDFB" android:offset="0.50" />
+                        <item android:color="#B4FFEADC" android:offset="0.56" />
+                        <item android:color="#34FFD4B8" android:offset="0.72" />
+                        <item android:color="#00F4C5AE" android:offset="1.0" />
+                    </gradient>
+                </aapt:attr>
+            </path>
+        </group>
+
+        <!-- Translucent Slipstream Wake Ribbons -->
+        <path android:pathData="M137,574 L271,633 L-260,1180 L-260,960 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient
+                    android:type="linear"
+                    android:startX="250"
+                    android:startY="600"
+                    android:endX="-80"
+                    android:endY="940">
+                    <item android:color="#3DF2DFDE" android:offset="0.0" />
+                    <item android:color="#26D4DEF9" android:offset="0.55" />
+                    <item android:color="#00B2D1FA" android:offset="1.0" />
+                </gradient>
+            </aapt:attr>
+        </path>
+        <path android:pathData="M488,725 L640,793 L420,1240 L210,1240 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient
+                    android:type="linear"
+                    android:startX="560"
+                    android:startY="740"
+                    android:endX="360"
+                    android:endY="1120">
+                    <item android:color="#38E8D7DF" android:offset="0.0" />
+                    <item android:color="#20C6D9FA" android:offset="0.60" />
+                    <item android:color="#00A8C8F5" android:offset="1.0" />
+                </gradient>
+            </aapt:attr>
+        </path>
+    </group>
 </vector>

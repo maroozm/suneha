@@ -2,7 +2,10 @@ package `in`.suneha.app
 
 import androidx.compose.ui.graphics.Color
 import `in`.suneha.app.data.model.NoticeItem
+import `in`.suneha.app.data.model.OfficialSource
 import `in`.suneha.app.data.model.stripLeadingSitePrefix
+import `in`.suneha.app.data.store.UserPreferences
+import `in`.suneha.app.ui.components.PortalCatalog
 import `in`.suneha.app.ui.theme.CategoryVisuals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -50,6 +53,33 @@ class DesignSystemAndTitleTest {
         )
         assertEquals("JKPSC", item.sourceTag)
         assertEquals("Assistant Professor Interview Schedule", item.displayTitle)
+    }
+
+    @Test
+    fun sanitizeUserNameTrimsCollapsesWhitespaceAndCapsLength() {
+        assertEquals("Rouf Ahmad", UserPreferences.sanitizeUserName("  Rouf   Ahmad  "))
+        assertEquals("", UserPreferences.sanitizeUserName("   "))
+        val longName = "A".repeat(48)
+        assertEquals(32, UserPreferences.sanitizeUserName(longName).length)
+    }
+
+    @Test
+    fun portalCatalogPrioritizesJkssbAndJkpscAndResolvesFuturePortals() {
+        val portals = PortalCatalog.resolvePortals(
+            sources = listOf(
+                OfficialSource(
+                    id = "ku_notices",
+                    siteKey = "ku",
+                    displayName = "Kashmir University — Notifications",
+                    sourceUrl = "https://www.kashmiruniversity.net/notifications",
+                ),
+            ),
+        )
+        assertEquals(listOf("jkssb", "jkpsc", "ku"), portals.map { it.siteKey })
+        assertEquals("jkssb.nic.in", portals[0].domain)
+        assertEquals("jkpsc.nic.in", portals[1].domain)
+        assertEquals("kashmiruniversity.net", portals[2].domain)
+        assertEquals("Kashmir University", portals[2].fullName)
     }
 
     @Test

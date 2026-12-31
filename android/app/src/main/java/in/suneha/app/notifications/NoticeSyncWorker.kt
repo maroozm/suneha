@@ -37,7 +37,6 @@ class NoticeSyncWorker(
                 val fresh = notices.filter { notice ->
                     val siteKey = notice.siteKey.trim().lowercase(Locale.ROOT)
                     notice.id !in seen &&
-                        notice.category in prefs.enabledAlertCategories &&
                         siteKey !in prefs.mutedAlertSites
                 }
                 if (fresh.isNotEmpty()) {

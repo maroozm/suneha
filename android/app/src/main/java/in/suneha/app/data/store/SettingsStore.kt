@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import `in`.suneha.app.data.model.NoticeItem
+import `in`.suneha.app.notifications.FcmTopicManager
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.Serializable
@@ -40,6 +41,7 @@ data class ReminderTarget(
 }
 
 data class UserPreferences(
+    val userName: String = "",
     val themeMode: ThemeMode = ThemeMode.DARK,
     val dynamicColor: Boolean = true,
     val amoledBlack: Boolean = true,
@@ -60,17 +62,10 @@ data class UserPreferences(
     companion object {
         val DEFAULT_KNOWN_SITES = setOf("jkssb", "jkpsc")
 
-        val DEFAULT_ALERT_CATEGORIES = setOf(
-            "advertisement",
-            "date_extension",
-            "selection_list",
-            "waiting_list",
-            "exam_update",
-            "admit_card",
-            "answer_key",
-            "dv_notice",
-            "result",
-        )
+        val DEFAULT_ALERT_CATEGORIES: Set<String> = FcmTopicManager.ALL_CATEGORIES.toSet()
+
+        fun sanitizeUserName(raw: String): String =
+            raw.trim().replace(Regex("\\s+"), " ").take(32)
     }
 }
 
@@ -78,6 +73,7 @@ class SettingsStore(private val context: Context) {
     private val json = Json { ignoreUnknownKeys = true }
 
     private object Keys {
+        val USER_NAME = stringPreferencesKey("user_name")
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val DYNAMIC_COLOR = booleanPreferencesKey("dynamic_color")
         val AMOLED_BLACK = booleanPreferencesKey("amoled_black")
@@ -107,14 +103,15 @@ class SettingsStore(private val context: Context) {
         } ?: ThemeMode.DARK
 
         UserPreferences(
+            userName = UserPreferences.sanitizeUserName(prefs[Keys.USER_NAME].orEmpty()),
             themeMode = mode,
             dynamicColor = prefs[Keys.DYNAMIC_COLOR] ?: true,
             amoledBlack = prefs[Keys.AMOLED_BLACK] ?: true,
             notificationsEnabled = prefs[Keys.NOTIFICATIONS_ENABLED] ?: true,
             hasCompletedOnboarding = prefs[Keys.HAS_COMPLETED_ONBOARDING] ?: false,
             bookmarkedIds = prefs[Keys.BOOKMARKED_IDS] ?: emptySet(),
-            enabledAlertCategories = prefs[Keys.ALERT_CATEGORIES]
-                ?: UserPreferences.DEFAULT_ALERT_CATEGORIES,
+            // Website-only alert model: all notice categories are enabled for subscribed portals.
+            enabledAlertCategories = UserPreferences.DEFAULT_ALERT_CATEGORIES,
             mutedAlertSites = (prefs[Keys.MUTED_ALERT_SITES] ?: emptySet())
                 .map { it.trim().lowercase(Locale.ROOT) }
                 .filter { it.isNotEmpty() }
@@ -129,6 +126,11 @@ class SettingsStore(private val context: Context) {
             reminderTargets = decodeReminderTargets(prefs[Keys.REMINDER_TARGETS_JSON]),
             firedReminderKeys = prefs[Keys.FIRED_REMINDER_KEYS] ?: emptySet(),
         )
+    }
+
+    suspend fun setUserName(name: String) {
+        val clean = UserPreferences.sanitizeUserName(name)
+        context.dataStore.edit { it[Keys.USER_NAME] = clean }
     }
 
     suspend fun setThemeMode(mode: ThemeMode) {
@@ -147,10 +149,28 @@ class SettingsStore(private val context: Context) {
         context.dataStore.edit { it[Keys.NOTIFICATIONS_ENABLED] = enabled }
     }
 
-    suspend fun completeOnboarding(notificationsEnabled: Boolean) {
+    suspend fun completeOnboarding(
+        notificationsEnabled: Boolean,
+        userName: String = "",
+        mutedSites: Set<String>? = null,
+    ) {
+        val cleanName = UserPreferences.sanitizeUserName(userName)
         context.dataStore.edit { prefs ->
             prefs[Keys.HAS_COMPLETED_ONBOARDING] = true
             prefs[Keys.NOTIFICATIONS_ENABLED] = notificationsEnabled
+            prefs[Keys.USER_NAME] = cleanName
+            if (mutedSites != null) {
+                val normalizedMuted = mutedSites
+                    .map { it.trim().lowercase(Locale.ROOT) }
+                    .filter { it.isNotEmpty() }
+                    .toSet()
+                prefs[Keys.MUTED_ALERT_SITES] = normalizedMuted
+                val known = ((prefs[Keys.KNOWN_ALERT_SITES] ?: emptySet()) + UserPreferences.DEFAULT_KNOWN_SITES + normalizedMuted)
+                    .map { it.trim().lowercase(Locale.ROOT) }
+                    .filter { it.isNotEmpty() }
+                    .toSet()
+                prefs[Keys.KNOWN_ALERT_SITES] = known
+            }
         }
     }
 
