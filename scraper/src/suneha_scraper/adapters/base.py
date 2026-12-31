@@ -14,6 +14,7 @@ class SourceAdapter(ABC):
     site_key: str
     url: str
     max_scan_items: int = 40
+    requires_indian_ip: bool = False
 
     @abstractmethod
     def parse(self, html: str) -> list[ScrapedNotice]:

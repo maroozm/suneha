@@ -250,6 +250,7 @@ class JkpscHomepageAdapter(SourceAdapter):
     site_key = "jkpsc"
     url = JKPSC_BASE_URL
     max_scan_items = 200
+    requires_indian_ip = True
 
     def parse(self, html: str) -> list[ScrapedNotice]:
         soup = BeautifulSoup(html, "html.parser")

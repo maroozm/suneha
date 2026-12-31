@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+import os
 import sys
 import time
 from datetime import UTC, datetime
@@ -212,9 +213,25 @@ def run_sync(
         # Track IDs processed in earlier sources during this run so overlapping feeds
         # (e.g. Whatsnew.html and Advertisement.html) don't re-summarize the same notice twice.
         processed_in_run: set[str] = set()
+        in_github_actions = os.getenv("GITHUB_ACTIONS", "").lower() == "true"
 
-        with create_http_client(config.http_timeout_seconds) as http:
+        with (
+            create_http_client(config.http_timeout_seconds) as default_http,
+            create_http_client(
+                config.http_timeout_seconds,
+                proxy_url=config.india_http_proxy,
+                connect_timeout_seconds=8.0
+                if (in_github_actions and not config.india_http_proxy)
+                else 20.0,
+            ) as india_http,
+        ):
             for adapter in adapters:
+                http = india_http if adapter.requires_indian_ip else default_http
+                unproxied_gh_geofence = bool(
+                    adapter.requires_indian_ip
+                    and in_github_actions
+                    and not config.india_http_proxy
+                )
                 if since_date is not None or max_per_source > adapter.max_scan_items:
                     adapter.max_scan_items = max(
                         adapter.max_scan_items,
@@ -224,14 +241,26 @@ def run_sync(
                 started_at = datetime.now(UTC).isoformat().replace("+00:00", "Z")
                 try:
                     state = api.get_source_state(adapter.source_id)
-                    page = fetch_page(
-                        http,
-                        adapter.url,
-                        last_modified=None
-                        if ignore_conditional_headers
-                        else state.last_modified_header,
-                        etag=None if ignore_conditional_headers else state.last_etag,
-                    )
+                    try:
+                        page = fetch_page(
+                            http,
+                            adapter.url,
+                            last_modified=None
+                            if ignore_conditional_headers
+                            else state.last_modified_header,
+                            etag=None if ignore_conditional_headers else state.last_etag,
+                            retries=1 if unproxied_gh_geofence else 3,
+                        )
+                    except RuntimeError as fetch_exc:
+                        if unproxied_gh_geofence:
+                            logger.warning(
+                                "%s: unreachable from non-Indian GitHub Actions runner (%s). "
+                                "Set INDIA_HTTP_PROXY secret or run from an Indian host/runner — skipping without failing run.",
+                                adapter.source_id,
+                                fetch_exc,
+                            )
+                            continue
+                        raise
 
                     if page.not_modified:
                         logger.info("%s: 304 Not Modified — skipping.", adapter.source_id)
