@@ -11,6 +11,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import java.util.Locale
 
 class SunehaMessagingService : FirebaseMessagingService() {
 
@@ -30,6 +31,9 @@ class SunehaMessagingService : FirebaseMessagingService() {
                 context = applicationContext,
                 notificationsEnabled = prefs.notificationsEnabled,
                 enabledCategories = prefs.enabledAlertCategories,
+                knownSites = prefs.knownAlertSites,
+                mutedSites = prefs.mutedAlertSites,
+                forceFullSync = true,
             )
         }
     }
@@ -39,22 +43,34 @@ class SunehaMessagingService : FirebaseMessagingService() {
 
         val data = message.data
         val noticeId = data["notice_id"]?.trim().orEmpty()
-        val category = data["category"]?.trim()?.ifEmpty { "general" } ?: "general"
+        val siteKey = data["site_key"]?.trim()?.lowercase(Locale.ROOT).orEmpty()
+        val category = data["category"]?.trim()?.lowercase(Locale.ROOT)?.ifEmpty { "general" } ?: "general"
         val channelId = data["channel_id"]?.trim()?.takeIf { it.isNotEmpty() }
             ?: NotificationHelper.channelForCategory(category)
         val groupKey = data["group_key"]?.trim()?.takeIf { it.isNotEmpty() }
-            ?: NotificationHelper.DEFAULT_GROUP_KEY
+            ?: NotificationHelper.portalGroupKey(siteKey)
         val title = data["title"]?.trim()?.takeIf { it.isNotEmpty() }
             ?: message.notification?.title?.takeIf { it.isNotBlank() }
-            ?: "New JKSSB Update"
+            ?: NotificationHelper.formatPushFallbackTitle(siteKey)
         val body = data["body"]?.trim()?.takeIf { it.isNotEmpty() }
             ?: message.notification?.body.orEmpty()
 
         serviceScope.launch {
             val store = SettingsStore(applicationContext)
+            if (siteKey.isNotEmpty()) {
+                store.recordKnownSites(listOf(siteKey))
+            }
             val prefs = store.preferences.first()
             if (!prefs.notificationsEnabled) {
                 Log.d(TAG, "Ignoring push for notice_id=$noticeId because alerts are disabled")
+                return@launch
+            }
+            if (category !in prefs.enabledAlertCategories) {
+                Log.d(TAG, "Ignoring push for notice_id=$noticeId because category '$category' is disabled")
+                return@launch
+            }
+            if (siteKey.isNotEmpty() && siteKey in prefs.mutedAlertSites) {
+                Log.d(TAG, "Ignoring push for notice_id=$noticeId because portal '$siteKey' is muted")
                 return@launch
             }
 
@@ -66,6 +82,7 @@ class SunehaMessagingService : FirebaseMessagingService() {
                 body = body,
                 channelId = channelId,
                 groupKey = groupKey,
+                siteKey = siteKey,
             )
 
             if (noticeId.isNotEmpty()) {

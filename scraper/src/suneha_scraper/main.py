@@ -380,8 +380,15 @@ def run_sync(
                         processed += 1
 
                         if notifier and not seed:
-                            if notifier.send_notice(item, summary):
-                                api.mark_notified(item.id)
+                            if api.claim_notification(item.id, force=is_update):
+                                if not notifier.send_notice(item, summary):
+                                    api.release_notification(item.id)
+                            else:
+                                logger.info(
+                                    "%s: notification for %s already claimed by another worker; skipping duplicate push.",
+                                    adapter.source_id,
+                                    item.id,
+                                )
 
                         time.sleep(config.request_delay_seconds)
 
@@ -423,8 +430,9 @@ def run_sync(
                             processed += 1
 
                             if notifier and not seed and not is_historical_archive:
-                                if notifier.send_notice(item, summary):
-                                    api.mark_notified(item.id)
+                                if api.claim_notification(item.id, force=was_existing):
+                                    if not notifier.send_notice(item, summary):
+                                        api.release_notification(item.id)
 
                     api.record_sync_status(
                         source_id=adapter.source_id,

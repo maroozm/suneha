@@ -136,6 +136,9 @@ class SunehaViewModel(
             }
             val savedFromDisk = repository.loadSavedNotices()
             val cachedSources = repository.loadCachedSources()
+            settingsStore.recordKnownSites(
+                cachedSources.map { it.siteKey } + cached.map { it.siteKey },
+            )
             val bookmarkedIds = initialPrefs.bookmarkedIds
 
             val mergedSaved = mergeAndBackfillSaved(
@@ -227,6 +230,12 @@ class SunehaViewModel(
 
                 val sources = runCatching { repository.refreshSources() }
                     .getOrDefault(_uiState.value.sources)
+                val addedNewSites = settingsStore.recordKnownSites(
+                    sources.map { it.siteKey } + items.map { it.siteKey },
+                )
+                if (addedNewSites) {
+                    syncFcmSubscriptions()
+                }
                 if (items.isNotEmpty()) {
                     settingsStore.seedReadNoticeIdsIfNeeded(items.map { it.id }.toSet())
                 }
@@ -743,39 +752,42 @@ class SunehaViewModel(
         viewModelScope.launch { settingsStore.setAmoledBlack(enabled) }
     }
 
+    private suspend fun syncFcmSubscriptions() {
+        val updated = settingsStore.preferences.first()
+        FcmTopicManager.syncSubscriptions(
+            context = getApplication(),
+            notificationsEnabled = updated.notificationsEnabled,
+            enabledCategories = updated.enabledAlertCategories,
+            knownSites = updated.knownAlertSites,
+            mutedSites = updated.mutedAlertSites,
+        )
+    }
+
     fun setNotificationsEnabled(enabled: Boolean) {
         viewModelScope.launch {
             settingsStore.setNotificationsEnabled(enabled)
-            val updated = settingsStore.preferences.first()
-            FcmTopicManager.syncSubscriptions(
-                context = getApplication(),
-                notificationsEnabled = updated.notificationsEnabled,
-                enabledCategories = updated.enabledAlertCategories,
-            )
+            syncFcmSubscriptions()
         }
     }
 
     fun completeOnboarding(notificationsEnabled: Boolean) {
         viewModelScope.launch {
             settingsStore.completeOnboarding(notificationsEnabled)
-            val updated = settingsStore.preferences.first()
-            FcmTopicManager.syncSubscriptions(
-                context = getApplication(),
-                notificationsEnabled = updated.notificationsEnabled,
-                enabledCategories = updated.enabledAlertCategories,
-            )
+            syncFcmSubscriptions()
         }
     }
 
     fun toggleAlertCategory(category: String) {
         viewModelScope.launch {
             settingsStore.toggleAlertCategory(category)
-            val updated = settingsStore.preferences.first()
-            FcmTopicManager.updateCategorySubscription(
-                context = getApplication(),
-                category = category,
-                shouldSubscribe = updated.notificationsEnabled && category in updated.enabledAlertCategories,
-            )
+            syncFcmSubscriptions()
+        }
+    }
+
+    fun toggleAlertSite(siteKey: String) {
+        viewModelScope.launch {
+            settingsStore.toggleAlertSite(siteKey)
+            syncFcmSubscriptions()
         }
     }
 

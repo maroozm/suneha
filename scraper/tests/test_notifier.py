@@ -5,16 +5,31 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from suneha_scraper.adapters import get_adapters
 from suneha_scraper.models import NoticeSummary, ScrapedNotice
-from suneha_scraper.notifier import FcmNotifier, _build_push_title, build_fcm_message_payload
+from suneha_scraper.notifier import (
+    FcmNotifier,
+    _build_push_title,
+    build_fcm_condition,
+    build_fcm_message_payload,
+    build_portal_group_key,
+)
 
 
-def test_build_fcm_topic_payload_matches_android_contract() -> None:
+def test_build_fcm_condition_supports_multi_site_and_legacy_topics() -> None:
+    cond = build_fcm_condition("JKPSC", "Advertisement")
+    assert cond == (
+        "'site_jkpsc_advertisement' in topics || "
+        "('all_sites' in topics && 'cat_advertisement' in topics)"
+    )
+
+
+def test_build_fcm_condition_payload_matches_android_contract() -> None:
     payload = build_fcm_message_payload(
         notice_id="abc123def4567890",
         site_key="jkssb",
         category="advertisement",
-        title="JKSSB Advt 17/2026: 187 Posts",
+        title="JKSSB • Advt 17/2026: 187 Posts",
         body="Apply online from 30 Jan to 28 Feb 2027.",
         advt_number="17 of 2026",
         apply_end_date="2027-02-28",
@@ -22,7 +37,11 @@ def test_build_fcm_topic_payload_matches_android_contract() -> None:
     )
 
     msg = payload["message"]
-    assert msg["topic"] == "site_jkssb_advertisement"
+    assert msg["condition"] == (
+        "'site_jkssb_advertisement' in topics || "
+        "('all_sites' in topics && 'cat_advertisement' in topics)"
+    )
+    assert "topic" not in msg
     assert "token" not in msg
     assert msg["android"]["priority"] == "high"
     assert msg["android"]["notification"]["channel_id"] == "suneha_advertisements"
@@ -32,8 +51,8 @@ def test_build_fcm_topic_payload_matches_android_contract() -> None:
         "site_key": "jkssb",
         "category": "advertisement",
         "channel_id": "suneha_advertisements",
-        "group_key": "suneha_jkssb_advertisement",
-        "title": "JKSSB Advt 17/2026: 187 Posts",
+        "group_key": build_portal_group_key("jkssb"),
+        "title": "JKSSB • Advt 17/2026: 187 Posts",
         "body": "Apply online from 30 Jan to 28 Feb 2027.",
         "advt_number": "17 of 2026",
         "apply_end_date": "2027-02-28",
@@ -41,8 +60,19 @@ def test_build_fcm_topic_payload_matches_android_contract() -> None:
     }
 
 
-def test_build_fcm_token_payload_targets_single_device() -> None:
-    payload = build_fcm_message_payload(
+def test_build_fcm_explicit_topic_and_token_overrides() -> None:
+    topic_payload = build_fcm_message_payload(
+        notice_id="n-topic",
+        site_key="jkpsc",
+        category="exam_update",
+        title="Exam Schedule",
+        body="Mains starts 10 Mar.",
+        topic="site_jkpsc_exam_update",
+    )
+    assert topic_payload["message"]["topic"] == "site_jkpsc_exam_update"
+    assert "condition" not in topic_payload["message"]
+
+    token_payload = build_fcm_message_payload(
         notice_id="abc123def4567890",
         site_key="jkssb",
         category="selection_list",
@@ -51,12 +81,13 @@ def test_build_fcm_token_payload_targets_single_device() -> None:
         token="fcm-device-token-xyz",
     )
 
-    msg = payload["message"]
+    msg = token_payload["message"]
     assert msg["token"] == "fcm-device-token-xyz"
     assert "topic" not in msg
+    assert "condition" not in msg
     assert msg["android"]["notification"]["channel_id"] == "suneha_results"
     assert msg["data"]["channel_id"] == "suneha_results"
-    assert msg["data"]["group_key"] == "suneha_jkssb_selection_list"
+    assert msg["data"]["group_key"] == "in.suneha.app.SITE_jkssb"
 
 
 def test_build_push_title_prefixes_portal_only_when_missing() -> None:
@@ -93,7 +124,9 @@ def test_build_push_title_prefixes_portal_only_when_missing() -> None:
     )
 
 
-def test_send_notice_applies_portal_push_title_prefix(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_send_notice_applies_portal_push_title_and_multi_site_condition(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     fake_sa = json.dumps(
         {
             "type": "service_account",
@@ -143,6 +176,21 @@ def test_send_notice_applies_portal_push_title_prefix(monkeypatch: pytest.Monkey
     sent = captured["json"]
     assert isinstance(sent, dict)
     msg = sent["message"]
-    assert msg["topic"] == "site_jkpsc_advertisement"
+    assert msg["condition"] == (
+        "'site_jkpsc_advertisement' in topics || "
+        "('all_sites' in topics && 'cat_advertisement' in topics)"
+    )
+    assert msg["data"]["group_key"] == "in.suneha.app.SITE_jkpsc"
     assert msg["notification"]["title"] == "JKPSC • Combined Competitive Prelim Exam 2026"
     assert msg["data"]["title"] == "JKPSC • Combined Competitive Prelim Exam 2026"
+
+
+def test_get_adapters_supports_csv_and_skips_partial_unknowns() -> None:
+    adapters = get_adapters(["jkssb_whatsnew,jkssb_advertisements", "jkssb_whatsnew"])
+    assert [a.source_id for a in adapters] == ["jkssb_whatsnew", "jkssb_advertisements"]
+
+    partial = get_adapters(["jkssb_whatsnew,unregistered_future_source"])
+    assert [a.source_id for a in partial] == ["jkssb_whatsnew"]
+
+    with pytest.raises(ValueError, match="Unknown source"):
+        get_adapters(["completely_unknown_source"])

@@ -67,7 +67,7 @@ class ScraperConfig:
             fcm_service_account_json=os.getenv("FCM_SERVICE_ACCOUNT_JSON", "").strip() or None,
             pdf_cache_after_date=normalize_cutoff_date(raw_cutoff),
             min_notice_date=normalize_cutoff_date(raw_min_date),
-            max_new_per_run=int(os.getenv("MAX_NEW_PER_RUN", "10")),
+            max_new_per_run=int(os.getenv("MAX_NEW_PER_RUN", "15")),
             max_pdf_bytes=max_pdf_mb * 1024 * 1024,
             http_timeout_seconds=float(os.getenv("HTTP_TIMEOUT_SECONDS", "30")),
             request_delay_seconds=float(os.getenv("REQUEST_DELAY_SECONDS", "0.5")),

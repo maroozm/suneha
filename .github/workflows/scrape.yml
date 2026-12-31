@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       dry_run:
-        description: "Test fetching & parsing jkssb.nic.in without writing to Cloudflare"
+        description: "Test fetching & parsing portals without writing to Cloudflare"
         type: boolean
         default: false
       seed:
@@ -18,10 +18,18 @@ on:
         description: "Ignore Last-Modified / ETag headers and force re-parse"
         type: boolean
         default: false
+      site:
+        description: "Optional site_key concurrency scope (e.g. jkssb, jkpsc)"
+        type: string
+        default: ""
+      sources:
+        description: "Optional comma-separated source_ids to scrape (default: all)"
+        type: string
+        default: ""
       limit:
         description: "Max new notices to process per source"
         type: string
-        default: "10"
+        default: "15"
       since:
         description: "Optional YYYY-MM-DD archive backfill floor (e.g. 2026-04-01)"
         type: string
@@ -36,7 +44,7 @@ on:
         default: ""
 
 concurrency:
-  group: suneha-scrape
+  group: suneha-scrape-${{ inputs.site || inputs.sources || 'all' }}
   cancel-in-progress: false
 
 jobs:
@@ -67,7 +75,11 @@ jobs:
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |
-          uv run suneha-scraper dry-run --limit "${{ inputs.limit || '5' }}" --download
+          ARGS=("dry-run" "--limit" "${{ inputs.limit || '5' }}" "--download")
+          if [ -n "${{ inputs.sources }}" ]; then
+            ARGS+=("--source" "${{ inputs.sources }}")
+          fi
+          uv run suneha-scraper "${ARGS[@]}"
 
       - name: Run production sync
         if: ${{ inputs.dry_run != true }}
@@ -83,7 +95,10 @@ jobs:
             echo "SUNEHA_API_URL / SUNEHA_INGEST_KEY secrets are not set yet. Run with dry_run=true to test scraping first."
             exit 0
           fi
-          ARGS=("sync" "--limit" "${{ inputs.limit || '10' }}")
+          ARGS=("sync" "--limit" "${{ inputs.limit || '15' }}")
+          if [ -n "${{ inputs.sources }}" ]; then
+            ARGS+=("--source" "${{ inputs.sources }}")
+          fi
           if [ "${{ inputs.seed }}" = "true" ]; then
             ARGS+=("--seed")
           fi

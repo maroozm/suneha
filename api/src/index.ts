@@ -191,6 +191,13 @@ export default {
       )
         .first<Omit<WatcherStateRow, "key">>()
         .catch(() => null);
+      const watcherSources = await env.DB.prepare(
+        `SELECT key, last_dispatched_at, last_dispatch_reason, last_dispatch_status, updated_at
+         FROM watcher_state WHERE key LIKE 'source:%' ORDER BY key`
+      )
+        .all<WatcherStateRow>()
+        .then((r) => r.results)
+        .catch(() => []);
 
       return jsonResponse(
         {
@@ -198,6 +205,7 @@ export default {
           total_notices: totalRow?.count ?? 0,
           sources: results,
           watcher: watcherRow,
+          watcher_sources: watcherSources,
           timestamp: new Date().toISOString(),
         },
         200,
@@ -544,6 +552,43 @@ export default {
           .run();
 
         return jsonResponse({ ok: true, id: payload.id });
+      }
+
+      const claimNotifyMatch = path.match(/^\/internal\/notices\/([^/]+)\/claim-notify$/);
+      if (method === "POST" && claimNotifyMatch?.[1]) {
+        const id = decodeURIComponent(claimNotifyMatch[1]);
+        const body = (await request.json().catch(() => ({}))) as { force?: boolean };
+        const force = Boolean(body.force);
+        const now = new Date().toISOString();
+
+        const res = force
+          ? await env.DB.prepare(
+              `UPDATE notices SET notified_at = ?, updated_at = ? WHERE id = ?`
+            )
+              .bind(now, now, id)
+              .run()
+          : await env.DB.prepare(
+              `UPDATE notices
+               SET notified_at = ?, updated_at = ?
+               WHERE id = ? AND notified_at IS NULL`
+            )
+              .bind(now, now, id)
+              .run();
+
+        const claimed = (res.meta?.changes ?? 0) > 0;
+        return jsonResponse({ ok: true, id, claimed, notified_at: claimed ? now : null });
+      }
+
+      const releaseNotifyMatch = path.match(/^\/internal\/notices\/([^/]+)\/release-notify$/);
+      if (method === "POST" && releaseNotifyMatch?.[1]) {
+        const id = decodeURIComponent(releaseNotifyMatch[1]);
+        const now = new Date().toISOString();
+        await env.DB.prepare(
+          `UPDATE notices SET notified_at = NULL, updated_at = ? WHERE id = ?`
+        )
+          .bind(now, id)
+          .run();
+        return jsonResponse({ ok: true, id });
       }
 
       const notifiedMatch = path.match(/^\/internal\/notices\/([^/]+)\/notified$/);

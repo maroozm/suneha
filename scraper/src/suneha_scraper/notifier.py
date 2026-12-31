@@ -13,6 +13,7 @@ from suneha_scraper.models import CATEGORY_TO_ANDROID_CHANNEL, NoticeSummary, Sc
 logger = logging.getLogger(__name__)
 
 FCM_SCOPE = "https://www.googleapis.com/auth/firebase.messaging"
+ALL_SITES_TOPIC = "all_sites"
 
 
 def _build_push_title(notice: ScrapedNotice, summary: NoticeSummary) -> str:
@@ -22,6 +23,28 @@ def _build_push_title(notice: ScrapedNotice, summary: NoticeSummary) -> str:
     if not clean_site or clean_title.lower().startswith(clean_site.lower()):
         return clean_title
     return f"{clean_site.upper()} • {clean_title}"
+
+
+def build_fcm_condition(site_key: str, category: str) -> str:
+    """Build an FCM boolean topic condition supporting both multi-site and per-portal opt-outs.
+
+    - Devices with default "All Portals" enabled subscribe to `all_sites` + `cat_<category>`,
+      so newly added websites deliver live pushes immediately without requiring an APK update.
+    - Devices that mute one or more portals unsubscribe from `all_sites` and subscribe only to
+      `site_<enabled_site>_<category>`, matching the left branch (also 100% backward-compatible
+      with older APKs subscribed to `site_jkssb_<category>`).
+    """
+    clean_site = site_key.strip().lower() or "jkssb"
+    clean_cat = category.strip().lower() or "general"
+    return (
+        f"'site_{clean_site}_{clean_cat}' in topics || "
+        f"('{ALL_SITES_TOPIC}' in topics && 'cat_{clean_cat}' in topics)"
+    )
+
+
+def build_portal_group_key(site_key: str) -> str:
+    clean_site = site_key.strip().lower() or "general"
+    return f"in.suneha.app.SITE_{clean_site}"
 
 
 def build_fcm_message_payload(
@@ -35,14 +58,14 @@ def build_fcm_message_payload(
     apply_end_date: str | None = None,
     official_url: str = "",
     topic: str | None = None,
+    condition: str | None = None,
     token: str | None = None,
 ) -> dict[str, Any]:
     """Construct an FCM HTTP v1 payload compatible with SunehaMessagingService."""
-    if not topic and not token:
-        topic = f"site_{site_key}_{category}"
-
-    channel_id = CATEGORY_TO_ANDROID_CHANNEL.get(category, "suneha_general")
-    group_key = f"suneha_{site_key}_{category}"
+    clean_site = site_key.strip().lower() or "jkssb"
+    clean_cat = category.strip().lower() or "general"
+    channel_id = CATEGORY_TO_ANDROID_CHANNEL.get(clean_cat, "suneha_general")
+    group_key = build_portal_group_key(clean_site)
 
     message: dict[str, Any] = {
         "notification": {
@@ -58,8 +81,8 @@ def build_fcm_message_payload(
         },
         "data": {
             "notice_id": notice_id,
-            "site_key": site_key,
-            "category": category,
+            "site_key": clean_site,
+            "category": clean_cat,
             "channel_id": channel_id,
             "group_key": group_key,
             "title": title,
@@ -71,13 +94,17 @@ def build_fcm_message_payload(
     }
     if token:
         message["token"] = token
-    else:
+    elif condition:
+        message["condition"] = condition
+    elif topic:
         message["topic"] = topic
+    else:
+        message["condition"] = build_fcm_condition(clean_site, clean_cat)
     return {"message": message}
 
 
 class FcmNotifier:
-    """Sends topic-based push notifications via FCM HTTP v1 API."""
+    """Sends condition/topic-based push notifications via FCM HTTP v1 API."""
 
     def __init__(self, service_account_json: str) -> None:
         info = json.loads(service_account_json)
@@ -110,8 +137,8 @@ class FcmNotifier:
             return False
 
     def send_notice(self, notice: ScrapedNotice, summary: NoticeSummary) -> bool:
-        """Broadcast to topic `site_<site_key>_<category>` with Android grouping metadata."""
-        topic = f"site_{notice.site_key}_{summary.category}"
+        """Broadcast to multi-site FCM condition with per-portal Android grouping metadata."""
+        condition = build_fcm_condition(notice.site_key, summary.category)
         payload = build_fcm_message_payload(
             notice_id=notice.id,
             site_key=notice.site_key,
@@ -121,9 +148,9 @@ class FcmNotifier:
             advt_number=summary.advt_number,
             apply_end_date=summary.apply_end_date,
             official_url=notice.official_url,
-            topic=topic,
+            condition=condition,
         )
-        return self._post_payload(payload, f"{notice.id} to topic '{topic}'")
+        return self._post_payload(payload, f"{notice.id} via condition ({condition})")
 
     def send_test_push(
         self,
@@ -137,8 +164,13 @@ class FcmNotifier:
         topic: str | None = None,
         token: str | None = None,
     ) -> bool:
-        """Send a single verification push to a topic or device token."""
-        target = f"token '{token[:12]}...'" if token else f"topic '{topic or f'site_{site_key}_{category}'}'"
+        """Send a single verification push to a device token, explicit topic, or default condition."""
+        if token:
+            target = f"token '{token[:12]}...'"
+        elif topic:
+            target = f"topic '{topic}'"
+        else:
+            target = f"condition ({build_fcm_condition(site_key, category)})"
         payload = build_fcm_message_payload(
             notice_id=notice_id,
             site_key=site_key,

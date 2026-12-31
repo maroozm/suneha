@@ -453,6 +453,7 @@ private fun SunehaAppShell(
                 onSetAmoledBlack = vm::setAmoledBlack,
                 onSetNotificationsEnabled = vm::setNotificationsEnabled,
                 onToggleAlertCategory = vm::toggleAlertCategory,
+                onToggleAlertSite = vm::toggleAlertSite,
                 onClearCache = {
                     vm.clearPdfCache()
                     vm.showFloatingToast("Cleared cached PDFs")

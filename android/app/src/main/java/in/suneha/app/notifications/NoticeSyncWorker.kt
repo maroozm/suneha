@@ -11,6 +11,7 @@ import androidx.work.WorkerParameters
 import `in`.suneha.app.data.NoticeRepository
 import `in`.suneha.app.data.store.SettingsStore
 import kotlinx.coroutines.flow.first
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 class NoticeSyncWorker(
@@ -26,14 +27,18 @@ class NoticeSyncWorker(
         return runCatching {
             val repo = NoticeRepository(applicationContext)
             val notices = repo.refreshNotices()
+            store.recordKnownSites(notices.map { it.siteKey })
             val seen = prefs.lastSeenNoticeIds
 
             if (seen.isEmpty()) {
                 // First background run: seed seen IDs without spamming old notices
                 store.markSeenNoticeIds(notices.map { it.id }.toSet())
             } else {
-                val fresh = notices.filter {
-                    it.id !in seen && it.category in prefs.enabledAlertCategories
+                val fresh = notices.filter { notice ->
+                    val siteKey = notice.siteKey.trim().lowercase(Locale.ROOT)
+                    notice.id !in seen &&
+                        notice.category in prefs.enabledAlertCategories &&
+                        siteKey !in prefs.mutedAlertSites
                 }
                 if (fresh.isNotEmpty()) {
                     NotificationHelper.showNotices(applicationContext, fresh)
