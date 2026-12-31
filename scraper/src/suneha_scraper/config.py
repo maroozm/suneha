@@ -52,6 +52,8 @@ class ScraperConfig:
     http_timeout_seconds: float
     request_delay_seconds: float
     india_http_proxy: str | None = None
+    india_relay_url: str | None = None
+    india_relay_key: str | None = None
 
     @classmethod
     def from_env(cls) -> ScraperConfig:
@@ -73,4 +75,6 @@ class ScraperConfig:
             http_timeout_seconds=float(os.getenv("HTTP_TIMEOUT_SECONDS", "30")),
             request_delay_seconds=float(os.getenv("REQUEST_DELAY_SECONDS", "0.5")),
             india_http_proxy=os.getenv("INDIA_HTTP_PROXY", "").strip() or None,
+            india_relay_url=os.getenv("INDIA_RELAY_URL", "").strip() or None,
+            india_relay_key=os.getenv("INDIA_RELAY_KEY", "").strip() or None,
         )

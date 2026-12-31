@@ -74,6 +74,9 @@ jobs:
         if: ${{ inputs.dry_run == true }}
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          INDIA_RELAY_URL: ${{ secrets.INDIA_RELAY_URL }}
+          INDIA_RELAY_KEY: ${{ secrets.INDIA_RELAY_KEY }}
+          INDIA_HTTP_PROXY: ${{ secrets.INDIA_HTTP_PROXY }}
         run: |
           ARGS=("dry-run" "--limit" "${{ inputs.limit || '5' }}" "--download")
           if [ -n "${{ inputs.sources }}" ]; then
@@ -88,6 +91,8 @@ jobs:
           SUNEHA_INGEST_KEY: ${{ secrets.SUNEHA_INGEST_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           FCM_SERVICE_ACCOUNT_JSON: ${{ secrets.FCM_SERVICE_ACCOUNT_JSON }}
+          INDIA_RELAY_URL: ${{ secrets.INDIA_RELAY_URL }}
+          INDIA_RELAY_KEY: ${{ secrets.INDIA_RELAY_KEY }}
           INDIA_HTTP_PROXY: ${{ secrets.INDIA_HTTP_PROXY }}
           MIN_NOTICE_DATE: "2025-12-01"
           PDF_CACHE_AFTER_DATE: "2026-12-29"

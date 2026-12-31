@@ -14,7 +14,9 @@ import {
   DYNAMIC_CONTENT_LENGTH_MIN_DELTA,
   SAME_SNAPSHOT_COOLDOWN_SECONDS,
   buildHeadFingerprint,
+  buildWatcherFetchTarget,
   evaluateHeadChange,
+  extractEffectiveContentLength,
   extractJkpscNidFromUrl,
   runHeadWatcher,
 } from "../.test-dist/watcher.js";
@@ -729,5 +731,40 @@ describe("multi-website and burst HEAD watcher", () => {
     } finally {
       globalThis.fetch = originalFetch;
     }
+
+    // Verify Mumbai relay URL & Bearer header rewriting for India-geofenced sites only
+    const relayed = buildWatcherFetchTarget(
+      "https://jkpsc.nic.in/Pdf/Downloader1.ashx?nid=18061&type=n",
+      "jkpsc",
+      { "User-Agent": "SunehaBot" },
+      {
+        INDIA_RELAY_URL: "https://suneha-india-relay.vercel.app/api/relay",
+        INDIA_RELAY_KEY: "mumbai-secret",
+      }
+    );
+    assert.equal(
+      relayed.fetchUrl,
+      "https://suneha-india-relay.vercel.app/api/relay?url=https%3A%2F%2Fjkpsc.nic.in%2FPdf%2FDownloader1.ashx%3Fnid%3D18061%26type%3Dn"
+    );
+    assert.equal(relayed.headers.Authorization, "Bearer mumbai-secret");
+
+    const directJkssb = buildWatcherFetchTarget(
+      "https://jkssb.nic.in/Whatsnew.html",
+      "jkssb",
+      { "User-Agent": "SunehaBot" },
+      {
+        INDIA_RELAY_URL: "https://suneha-india-relay.vercel.app/api/relay",
+        INDIA_RELAY_KEY: "mumbai-secret",
+      }
+    );
+    assert.equal(directJkssb.fetchUrl, "https://jkssb.nic.in/Whatsnew.html");
+    assert.equal(directJkssb.headers.Authorization, undefined);
+
+    assert.equal(
+      extractEffectiveContentLength(
+        new Headers({ "content-length": "0", "x-upstream-content-length": "1639214" })
+      ),
+      1639214
+    );
   });
 });

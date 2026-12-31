@@ -11,7 +11,7 @@ from suneha_scraper.adapters.jkpsc import (
     normalize_jkpsc_href,
     parse_jkpsc_content_disposition,
 )
-from suneha_scraper.http_client import make_notice_id
+from suneha_scraper.http_client import IndiaRelayTransport, make_notice_id
 
 SAMPLE_JKPSC_HTML = """
 <!DOCTYPE html>
@@ -228,3 +228,36 @@ def test_enrich_and_discover_fills_undated_gaps_lookahead_and_stops_at_since_flo
     by_nid = {extract_jkpsc_nid(it.official_url): it for it in enriched}
     assert by_nid[18059].hint_date == "2026-11-27"
     assert by_nid[18056].hint_category == "syllabus"
+
+
+def test_india_relay_transport_rewrites_url_adds_bearer_and_restores_content_length() -> None:
+    seen_requests: list[httpx.Request] = []
+
+    def relay_mock(req: httpx.Request) -> httpx.Response:
+        seen_requests.append(req)
+        return httpx.Response(
+            200,
+            headers={
+                "Content-Type": "application/pdf",
+                "Content-Length": "0",
+                "X-Upstream-Content-Length": "1639214",
+                "Content-Disposition": "attachment;filename=KAS Notice 08_12_2026.pdf",
+                "X-Relay-Region": "bom1",
+            },
+        )
+
+    transport = IndiaRelayTransport(
+        relay_url="https://suneha-india-relay.vercel.app/api/relay",
+        relay_key="secret-mumbai-token",
+        inner=httpx.MockTransport(relay_mock),
+    )
+    with httpx.Client(transport=transport) as client:
+        resp = client.head("https://jkpsc.nic.in/Pdf/Downloader1.ashx?nid=18060&type=n")
+
+    assert resp.status_code == 200
+    assert resp.headers["Content-Length"] == "1639214"
+    assert len(seen_requests) == 1
+    sent = seen_requests[0]
+    assert sent.headers["Authorization"] == "Bearer secret-mumbai-token"
+    assert str(sent.url).startswith("https://suneha-india-relay.vercel.app/api/relay?url=")
+    assert "jkpsc.nic.in" in str(sent.url)
