@@ -58,14 +58,50 @@ function createFakeDb(handlers = {}) {
 }
 
 function makeEnv(db, ingestApiKey = "secret-key") {
+  const objects = new Map();
   return {
     DB: db,
     PDFS: {
-      async get() {
-        return null;
+      async head(key) {
+        const entry = objects.get(key);
+        if (!entry) return null;
+        return {
+          key,
+          size: entry.bytes.byteLength,
+          httpEtag: `"etag-${key}"`,
+          uploaded: entry.uploaded,
+          customMetadata: entry.customMetadata,
+        };
       },
-      async put() {},
-      async delete() {},
+      async get(key) {
+        const entry = objects.get(key);
+        if (!entry) return null;
+        return {
+          key,
+          size: entry.bytes.byteLength,
+          httpEtag: `"etag-${key}"`,
+          uploaded: entry.uploaded,
+          customMetadata: entry.customMetadata,
+          body: new ReadableStream({
+            start(controller) {
+              controller.enqueue(entry.bytes);
+              controller.close();
+            },
+          }),
+        };
+      },
+      async put(key, body, options = {}) {
+        const buf = await new Response(body).arrayBuffer();
+        objects.set(key, {
+          bytes: new Uint8Array(buf),
+          customMetadata: options.customMetadata ?? {},
+          httpMetadata: options.httpMetadata ?? {},
+          uploaded: new Date("2027-01-01T17:00:00Z"),
+        });
+      },
+      async delete(key) {
+        objects.delete(key);
+      },
     },
     INGEST_API_KEY: ingestApiKey,
   };
@@ -784,5 +820,99 @@ describe("multi-website and burst HEAD watcher", () => {
       ),
       1639214
     );
+  });
+});
+
+describe("alpha in-app APK updater routes", () => {
+  it("returns available=false when no alpha APK exists, then publishes and streams verified APK", async () => {
+    const db = createFakeDb();
+    const env = makeEnv(db, "secret-key");
+
+    // 1. Before any upload
+    const emptyCheck = await worker.fetch(
+      new Request("https://api.example.com/v1/app-update"),
+      env
+    );
+    assert.equal(emptyCheck.status, 200);
+    assert.deepEqual(await emptyCheck.json(), {
+      available: false,
+      channel: "alpha",
+    });
+
+    const missingApk = await worker.fetch(
+      new Request("https://api.example.com/v1/app-update/apk"),
+      env
+    );
+    assert.equal(missingApk.status, 404);
+
+    // 2. Unauthorized upload rejected
+    const unauth = await worker.fetch(
+      new Request("https://api.example.com/internal/app-update/apk", {
+        method: "PUT",
+        body: "fake-apk",
+      }),
+      env
+    );
+    assert.equal(unauth.status, 401);
+
+    // 3. Valid authenticated upload with UTF-8 base64 release notes
+    const apkBytes = new TextEncoder().encode("PK\x03\x04dummy-suneha-alpha-apk-binary");
+    const sha256 = "a".repeat(64);
+    const notes = "Clean inbox & website filtering\n• Instant OTA alpha updater";
+    const notesB64 = Buffer.from(notes, "utf8").toString("base64");
+
+    const uploadResp = await worker.fetch(
+      new Request("https://api.example.com/internal/app-update/apk", {
+        method: "PUT",
+        headers: {
+          Authorization: "Bearer secret-key",
+          "X-Version-Code": "129",
+          "X-Version-Name": "0.1.0-alpha.29",
+          "X-Commit-Sha": "a0786e7",
+          "X-APK-SHA256": sha256,
+          "X-Release-Notes-Base64": notesB64,
+        },
+        body: apkBytes,
+      }),
+      env
+    );
+    assert.equal(uploadResp.status, 200);
+    const uploadJson = await uploadResp.json();
+    assert.equal(uploadJson.ok, true);
+    assert.equal(uploadJson.version_code, 129);
+
+    // 4. Public update check returns metadata + versioned download URL
+    const checkResp = await worker.fetch(
+      new Request("https://api.example.com/v1/app-update"),
+      env
+    );
+    assert.equal(checkResp.status, 200);
+    const meta = await checkResp.json();
+    assert.equal(meta.available, true);
+    assert.equal(meta.version_code, 129);
+    assert.equal(meta.version_name, "0.1.0-alpha.29");
+    assert.equal(meta.commit_sha, "a0786e7");
+    assert.equal(meta.release_notes, notes);
+    assert.equal(meta.apk_size_bytes, apkBytes.byteLength);
+    assert.equal(meta.apk_sha256, sha256);
+    assert.equal(
+      meta.apk_url,
+      "https://api.example.com/v1/app-update/apk?v=129-a0786e7"
+    );
+
+    // 5. Public APK download streams exact bytes & headers
+    const downloadResp = await worker.fetch(new Request(meta.apk_url), env);
+    assert.equal(downloadResp.status, 200);
+    assert.equal(
+      downloadResp.headers.get("Content-Type"),
+      "application/vnd.android.package-archive"
+    );
+    assert.equal(
+      downloadResp.headers.get("Content-Length"),
+      String(apkBytes.byteLength)
+    );
+    assert.equal(downloadResp.headers.get("X-APK-SHA256"), sha256);
+    const downloaded = new Uint8Array(await downloadResp.arrayBuffer());
+    assert.deepEqual(downloaded, apkBytes);
   });
 });

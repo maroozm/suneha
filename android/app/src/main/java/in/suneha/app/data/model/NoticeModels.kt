@@ -116,3 +116,33 @@ data class OfficialSource(
     @SerialName("last_checked_at") val lastCheckedAt: String? = null,
     @SerialName("last_changed_at") val lastChangedAt: String? = null,
 )
+
+@Serializable
+data class AppUpdateInfo(
+    val available: Boolean = false,
+    val channel: String = "alpha",
+    @SerialName("version_code") val versionCode: Int = 0,
+    @SerialName("version_name") val versionName: String = "",
+    @SerialName("commit_sha") val commitSha: String = "",
+    @SerialName("release_notes") val releaseNotes: String = "",
+    @SerialName("published_at") val publishedAt: String = "",
+    @SerialName("apk_size_bytes") val apkSizeBytes: Long = 0L,
+    @SerialName("apk_sha256") val apkSha256: String = "",
+    @SerialName("apk_url") val apkUrl: String = "",
+)
+
+fun isRemoteAlphaUpdateNewer(
+    remote: AppUpdateInfo,
+    installedVersionCode: Int,
+    installedCommitSha: String,
+): Boolean {
+    if (!remote.available || remote.versionCode <= 0 || remote.apkUrl.isBlank()) return false
+    if (remote.versionCode < installedVersionCode) return false
+    if (remote.versionCode > installedVersionCode) return true
+    val remoteSha = remote.commitSha.trim()
+    val localSha = installedCommitSha.trim()
+    return remoteSha.isNotEmpty() &&
+        localSha.isNotEmpty() &&
+        localSha != "local" &&
+        !remoteSha.equals(localSha, ignoreCase = true)
+}

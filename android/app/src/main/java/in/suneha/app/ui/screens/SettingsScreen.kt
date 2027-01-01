@@ -14,6 +14,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -30,6 +31,7 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
@@ -44,9 +46,12 @@ import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.SystemUpdateAlt
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -89,6 +94,8 @@ import `in`.suneha.app.ui.SunehaUiState
 import `in`.suneha.app.ui.components.MaterialYouWebsiteButton
 import `in`.suneha.app.ui.components.PortalCatalog
 import `in`.suneha.app.ui.theme.SunehaDesign
+import `in`.suneha.app.update.AlphaApkUpdater
+import java.io.File
 import java.util.Locale
 
 @Composable
@@ -103,6 +110,8 @@ fun SettingsScreen(
     onToggleAlertSite: (String) -> Unit = {},
     onReplayIntro: () -> Unit = {},
     onClearCache: () -> Unit,
+    onCheckAlphaUpdate: () -> Unit = {},
+    onDownloadAlphaUpdate: ((File) -> Unit) -> Unit = {},
     contentPadding: PaddingValues = PaddingValues(0.dp),
     bottomDockPadding: Dp = 0.dp,
 ) {
@@ -116,6 +125,54 @@ fun SettingsScreen(
 
     var nameDraft by remember { mutableStateOf(prefs.userName) }
     var isNameFocused by remember { mutableStateOf(false) }
+    var pendingInstallPath by remember { mutableStateOf<String?>(null) }
+
+    val unknownSourcesLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) {
+        val pendingFile = pendingInstallPath?.let(::File)?.takeIf { it.exists() }
+        if (pendingFile != null && AlphaApkUpdater.canRequestPackageInstalls(context)) {
+            pendingInstallPath = null
+            runCatching {
+                AlphaApkUpdater.launchPackageInstaller(context, pendingFile)
+            }.onFailure { err ->
+                Toast.makeText(
+                    context,
+                    err.message ?: "Couldn't open Android package installer",
+                    Toast.LENGTH_LONG,
+                ).show()
+            }
+        }
+    }
+
+    val launchOrRequestApkInstall: (File) -> Unit = { apkFile ->
+        if (!apkFile.exists()) {
+            Toast.makeText(context, "Update file missing — please try again", Toast.LENGTH_SHORT).show()
+        } else if (AlphaApkUpdater.canRequestPackageInstalls(context)) {
+            pendingInstallPath = null
+            runCatching {
+                AlphaApkUpdater.launchPackageInstaller(context, apkFile)
+            }.onFailure { err ->
+                Toast.makeText(
+                    context,
+                    err.message ?: "Couldn't open Android package installer",
+                    Toast.LENGTH_LONG,
+                ).show()
+            }
+        } else {
+            pendingInstallPath = apkFile.absolutePath
+            Toast.makeText(
+                context,
+                "Allow 'Install unknown apps' for Suneha to install this update",
+                Toast.LENGTH_LONG,
+            ).show()
+            runCatching {
+                unknownSourcesLauncher.launch(
+                    AlphaApkUpdater.buildUnknownSourcesSettingsIntent(context),
+                )
+            }
+        }
+    }
 
     LaunchedEffect(prefs.userName) {
         if (!isNameFocused && nameDraft != prefs.userName) {
@@ -127,6 +184,11 @@ fun SettingsScreen(
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 osNotificationsAllowed = hasNotificationPermission(context)
+                val pendingFile = pendingInstallPath?.let(::File)?.takeIf { it.exists() }
+                if (pendingFile != null && AlphaApkUpdater.canRequestPackageInstalls(context)) {
+                    pendingInstallPath = null
+                    runCatching { AlphaApkUpdater.launchPackageInstaller(context, pendingFile) }
+                }
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -362,6 +424,263 @@ fun SettingsScreen(
                             ),
                         ) {
                             Text("Open System Notification Settings")
+                        }
+                    }
+                }
+            }
+
+            // 2.5) Alpha Testing In-App APK Updater (automatically excluded from final Play Store release)
+            if (BuildConfig.ALPHA_UPDATER_ENABLED) {
+                item(key = "alpha_updater") {
+                    val alphaState = uiState.alphaUpdate
+                    val remoteUpdate = alphaState.availableUpdate
+                    val readyApkFile = alphaState.readyApkPath
+                        ?.let(::File)
+                        ?.takeIf { it.exists() && it.length() > 50_000L }
+
+                    SettingsCard(
+                        title = "Alpha App Updates",
+                        icon = Icons.Rounded.SystemUpdateAlt,
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Installed: v${BuildConfig.VERSION_NAME}",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = colors.ink,
+                                )
+                                Text(
+                                    text = "Build ${BuildConfig.VERSION_CODE} · ${BuildConfig.GIT_COMMIT_SHA} (alpha testing)",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colors.secondaryInk,
+                                )
+                            }
+
+                            Surface(
+                                shape = CircleShape,
+                                color = if (remoteUpdate != null) colors.selectedSoftBg else colors.subtle,
+                            ) {
+                                Text(
+                                    text = if (remoteUpdate != null) "Update Ready" else "Alpha",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (remoteUpdate != null) colors.selectedSoftInk else colors.secondaryInk,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                )
+                            }
+                        }
+
+                        Spacer(Modifier.height(12.dp))
+
+                        if (remoteUpdate != null) {
+                            Surface(
+                                shape = RoundedCornerShape(18.dp),
+                                color = colors.selectedSoftBg.copy(
+                                    alpha = if (colors.isDark) 0.42f else 0.58f,
+                                ),
+                                border = BorderStroke(
+                                    1.dp,
+                                    colors.selectedBg.copy(alpha = 0.35f),
+                                ),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                    ) {
+                                        Text(
+                                            text = "New version · v${remoteUpdate.versionName}",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = colors.ink,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        if (remoteUpdate.apkSizeBytes > 0L) {
+                                            Text(
+                                                text = AlphaApkUpdater.formatMegabytes(remoteUpdate.apkSizeBytes),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = colors.secondaryInk,
+                                            )
+                                        }
+                                    }
+
+                                    if (remoteUpdate.releaseNotes.isNotBlank()) {
+                                        Text(
+                                            text = remoteUpdate.releaseNotes,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = colors.secondaryInk,
+                                        )
+                                    }
+
+                                    if (alphaState.isDownloading) {
+                                        val progress = alphaState.downloadProgress
+                                        if (progress != null) {
+                                            LinearProgressIndicator(
+                                                progress = { progress },
+                                                color = colors.selectedBg,
+                                                trackColor = colors.hairline,
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(6.dp)
+                                                    .clip(CircleShape),
+                                            )
+                                            val pct = (progress * 100f).toInt().coerceIn(0, 100)
+                                            Text(
+                                                text = "Downloading… ${AlphaApkUpdater.formatMegabytes(alphaState.downloadedBytes)} / ${AlphaApkUpdater.formatMegabytes(alphaState.totalBytes)} ($pct%)",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = colors.secondaryInk,
+                                            )
+                                        } else {
+                                            LinearProgressIndicator(
+                                                color = colors.selectedBg,
+                                                trackColor = colors.hairline,
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(6.dp)
+                                                    .clip(CircleShape),
+                                            )
+                                            Text(
+                                                text = "Downloading… ${AlphaApkUpdater.formatMegabytes(alphaState.downloadedBytes)}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = colors.secondaryInk,
+                                            )
+                                        }
+                                    }
+
+                                    if (alphaState.errorMessage != null) {
+                                        Text(
+                                            text = alphaState.errorMessage,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.error,
+                                        )
+                                    }
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = if (alphaState.isDownloading) {
+                                                colors.selectedBg.copy(alpha = 0.6f)
+                                            } else {
+                                                colors.selectedBg
+                                            },
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .clip(CircleShape)
+                                                .clickable(enabled = !alphaState.isDownloading) {
+                                                    if (readyApkFile != null) {
+                                                        launchOrRequestApkInstall(readyApkFile)
+                                                    } else {
+                                                        onDownloadAlphaUpdate(launchOrRequestApkInstall)
+                                                    }
+                                                },
+                                        ) {
+                                            Box(
+                                                modifier = Modifier.padding(
+                                                    horizontal = 16.dp,
+                                                    vertical = 10.dp,
+                                                ),
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                Text(
+                                                    text = when {
+                                                        alphaState.isDownloading -> "Downloading…"
+                                                        readyApkFile != null -> "Install Update"
+                                                        else -> "Download & Install Update"
+                                                    },
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = colors.selectedInk,
+                                                )
+                                            }
+                                        }
+
+                                        if (!alphaState.isDownloading) {
+                                            Surface(
+                                                shape = CircleShape,
+                                                color = colors.elevated,
+                                                border = BorderStroke(1.dp, colors.hairline),
+                                                modifier = Modifier
+                                                    .clip(CircleShape)
+                                                    .clickable(
+                                                        enabled = !alphaState.isChecking,
+                                                        onClick = onCheckAlphaUpdate,
+                                                    ),
+                                            ) {
+                                                Text(
+                                                    text = "Recheck",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = colors.ink,
+                                                    modifier = Modifier.padding(
+                                                        horizontal = 13.dp,
+                                                        vertical = 10.dp,
+                                                    ),
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                if (alphaState.isChecking) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(14.dp),
+                                        strokeWidth = 2.dp,
+                                        color = colors.selectedBg,
+                                    )
+                                }
+                                Text(
+                                    text = when {
+                                        alphaState.isChecking -> "Checking for new alpha builds…"
+                                        alphaState.errorMessage != null -> alphaState.errorMessage
+                                        alphaState.isUpToDate -> "You're running the latest alpha build."
+                                        else -> "Get new alpha test builds directly inside Suneha."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (alphaState.errorMessage != null) {
+                                        MaterialTheme.colorScheme.error
+                                    } else {
+                                        colors.secondaryInk
+                                    },
+                                )
+                            }
+
+                            Spacer(Modifier.height(10.dp))
+
+                            OutlinedButton(
+                                onClick = onCheckAlphaUpdate,
+                                enabled = !alphaState.isChecking,
+                                shape = CircleShape,
+                                border = BorderStroke(1.dp, colors.hairline),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    containerColor = colors.subtle,
+                                    contentColor = colors.ink,
+                                    disabledContentColor = colors.mutedInk,
+                                ),
+                            ) {
+                                Text(if (alphaState.isChecking) "Checking…" else "Check for Updates")
+                            }
                         }
                     }
                 }

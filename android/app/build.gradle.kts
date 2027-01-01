@@ -11,6 +11,31 @@ val hasGoogleServicesConfig = listOf(
     "src/release/google-services.json",
 ).any { file(it).exists() }
 
+fun runGitCommand(vararg args: String): String? = runCatching {
+    val pb = ProcessBuilder(listOf("git") + args)
+        .directory(rootProject.projectDir.parentFile)
+        .redirectErrorStream(true)
+    val macClt = file("/Library/Developer/CommandLineTools")
+    if (macClt.exists() && pb.environment()["DEVELOPER_DIR"].isNullOrBlank()) {
+        pb.environment()["DEVELOPER_DIR"] = macClt.absolutePath
+    }
+    val proc = pb.start()
+    val output = proc.inputStream.bufferedReader().readText().trim()
+    if (proc.waitFor() == 0 && output.isNotEmpty()) output else null
+}.getOrNull()
+
+val gitCommitCount: Int = System.getenv("ALPHA_COMMIT_COUNT")?.toIntOrNull()
+    ?: runGitCommand("rev-list", "--count", "HEAD")?.toIntOrNull()
+    ?: 1
+val gitCommitSha: String = System.getenv("ALPHA_COMMIT_SHA")
+    ?.trim()
+    ?.take(7)
+    ?.takeIf { it.isNotEmpty() }
+    ?: runGitCommand("rev-parse", "--short=7", "HEAD")
+    ?: "local"
+val resolvedVersionCode: Int = System.getenv("ALPHA_VERSION_CODE")?.toIntOrNull()
+    ?: (100 + gitCommitCount)
+
 android {
     namespace = "in.suneha.app"
     compileSdk = 35
@@ -19,7 +44,7 @@ android {
         applicationId = "in.suneha.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
+        versionCode = resolvedVersionCode
         versionName = "0.1.0"
 
         buildConfigField(
@@ -31,6 +56,11 @@ android {
             "boolean",
             "FCM_CONFIGURED",
             hasGoogleServicesConfig.toString()
+        )
+        buildConfigField(
+            "String",
+            "GIT_COMMIT_SHA",
+            "\"$gitCommitSha\""
         )
     }
 
@@ -58,6 +88,7 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
+            buildConfigField("boolean", "ALPHA_UPDATER_ENABLED", "false")
             if (hasReleaseSigning) {
                 signingConfig = signingConfigs.getByName("release")
             }
@@ -68,7 +99,8 @@ android {
         }
         debug {
             applicationIdSuffix = ".debug"
-            versionNameSuffix = "-debug"
+            versionNameSuffix = "-alpha.$gitCommitCount"
+            buildConfigField("boolean", "ALPHA_UPDATER_ENABLED", "true")
         }
     }
 
