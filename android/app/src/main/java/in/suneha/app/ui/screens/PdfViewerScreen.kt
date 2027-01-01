@@ -686,7 +686,7 @@ fun PdfViewerScreen(
                                         scannedBannerDismissed = false
                                         Toast.makeText(
                                             context,
-                                            "This official PDF is a scanned image — text search isn't available",
+                                            "This PDF is a scanned image — text search isn't available",
                                             Toast.LENGTH_SHORT,
                                         ).show()
                                     } else {
@@ -854,7 +854,7 @@ fun PdfViewerScreen(
                                 modifier = Modifier.size(18.dp),
                             )
                             Text(
-                                text = "This official PDF is a scanned image, so text search isn't available.",
+                                text = "This PDF is a scanned image, so text search isn't available.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.weight(1f),

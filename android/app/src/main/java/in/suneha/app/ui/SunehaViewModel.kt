@@ -1123,11 +1123,46 @@ class SunehaViewModel(
     fun findNotice(id: String): NoticeItem? {
         val state = _uiState.value
         val currentPrefs = preferences.value
-        val candidate = state.notices.firstOrNull { it.id == id }
+        val candidate = state.loadedDetailNotice?.takeIf { it.id == id }
+            ?: state.notices.firstOrNull { it.id == id }
             ?: state.searchResults.firstOrNull { it.id == id }
             ?: state.savedNotices.firstOrNull { it.id == id }
-            ?: state.loadedDetailNotice?.takeIf { it.id == id }
         return candidate?.takeIf { currentPrefs.isSiteSubscribed(it.siteKey) }
+    }
+
+    fun refreshNoticeDetailQuietly(id: String) {
+        viewModelScope.launch {
+            runCatching {
+                val item = repository.fetchNoticeDetail(id)
+                val latestPrefs = settingsStore.preferences.first()
+                if (!latestPrefs.isSiteSubscribed(item.siteKey)) return@launch
+                if (item.isRemoved) {
+                    repository.deleteCachedPdf(item.id)
+                }
+                val updatedSaved = syncSavedSnapshots(listOf(item), latestPrefs.bookmarkedIds)
+                val isStillCached = !item.isRemoved &&
+                    repository.getCachedPdfFile(item.id, item.pdfSha256) != null
+                val stats = repository.getCacheStats()
+                _uiState.update { state ->
+                    val updatedFeed = if (item.isRemoved) {
+                        state.notices.filterNot { it.id == item.id }
+                    } else {
+                        state.notices.map { if (it.id == item.id) item else it }
+                    }
+                    state.copy(
+                        notices = updatedFeed,
+                        loadedDetailNotice = item,
+                        savedNotices = updatedSaved,
+                        cachedPdfIds = if (isStillCached) {
+                            state.cachedPdfIds + item.id
+                        } else {
+                            state.cachedPdfIds - item.id
+                        },
+                        cacheStats = stats,
+                    )
+                }
+            }
+        }
     }
 
     fun ensureNoticeLoaded(id: String) {
@@ -1138,6 +1173,7 @@ class SunehaViewModel(
         }
         if (findNotice(id) != null) {
             _uiState.update { it.copy(detailLoadingId = null, detailError = null) }
+            refreshNoticeDetailQuietly(id)
             return
         }
         if (_uiState.value.detailLoadingId == id) return
@@ -1156,14 +1192,20 @@ class SunehaViewModel(
                     }
                     return@launch
                 }
+                if (item.isRemoved) {
+                    repository.deleteCachedPdf(item.id)
+                }
                 val bookmarkedIds = latestPrefs.bookmarkedIds
                 val updatedSaved = syncSavedSnapshots(listOf(item), bookmarkedIds)
-                val pdfCached = if (repository.getCachedPdfFile(item.id) != null) setOf(item.id) else emptySet()
+                val isCached = !item.isRemoved &&
+                    repository.getCachedPdfFile(item.id, item.pdfSha256) != null
+                val stats = repository.getCacheStats()
                 _uiState.update {
                     it.copy(
                         loadedDetailNotice = item,
                         savedNotices = updatedSaved,
-                        cachedPdfIds = it.cachedPdfIds + pdfCached,
+                        cachedPdfIds = if (isCached) it.cachedPdfIds + item.id else it.cachedPdfIds - item.id,
+                        cacheStats = stats,
                         detailLoadingId = null,
                         detailError = null,
                     )
@@ -1195,19 +1237,34 @@ class SunehaViewModel(
     ) {
         viewModelScope.launch {
             _uiState.update { it.copy(activePdfLoadingId = notice.id) }
+            val protectedIds = preferences.value.bookmarkedIds
             runCatching {
-                val file = repository.getOrDownloadPdf(notice)
+                val resolved = repository.getOrDownloadPdf(notice, protectedIds = protectedIds)
+                val stats = repository.getCacheStats()
+                val allKnown = (
+                    _uiState.value.notices +
+                        _uiState.value.savedNotices +
+                        _uiState.value.searchResults +
+                        listOfNotNull(_uiState.value.loadedDetailNotice, notice)
+                    ).distinctBy { it.id }
+                val updatedCachedIds = repository.getCachedPdfIds(allKnown)
+                _uiState.update {
+                    it.copy(
+                        activePdfLoadingId = null,
+                        cachedPdfIds = updatedCachedIds,
+                        cacheStats = stats,
+                    )
+                }
+                resolved.file
+            }.onSuccess(onReady).onFailure { err ->
                 val stats = repository.getCacheStats()
                 _uiState.update {
                     it.copy(
                         activePdfLoadingId = null,
-                        cachedPdfIds = it.cachedPdfIds + notice.id,
+                        cachedPdfIds = if (notice.isRemoved) it.cachedPdfIds - notice.id else it.cachedPdfIds,
                         cacheStats = stats,
                     )
                 }
-                file
-            }.onSuccess(onReady).onFailure { err ->
-                _uiState.update { it.copy(activePdfLoadingId = null) }
                 onError(err.message ?: "PDF download failed")
             }
         }

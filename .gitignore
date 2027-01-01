@@ -5,6 +5,7 @@
 .dev.vars
 *.pem
 !scraper/src/suneha_scraper/certs/*.pem
+!android/app/src/main/res/raw/root_yr_by_x1.pem
 *.key
 service-account*.json
 google-services.json
@@ -30,6 +31,7 @@ npm-debug.log*
 
 # Android (future)
 android/.gradle/
+android/.kotlin/
 android/local.properties
 android/**/build/
 *.apk

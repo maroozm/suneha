@@ -5,6 +5,7 @@ import `in`.suneha.app.data.model.AppUpdateInfo
 import `in`.suneha.app.data.model.NoticeItem
 import `in`.suneha.app.data.model.NoticesResponse
 import `in`.suneha.app.data.model.OfficialSource
+import `in`.suneha.app.data.network.PdfDownloadException
 import `in`.suneha.app.data.network.SunehaApi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -15,6 +16,17 @@ import java.io.File
 data class CacheStats(
     val pdfCount: Int,
     val totalBytes: Long,
+)
+
+enum class PdfOpenSource {
+    LOCAL_DEVICE,
+    SERVER_CACHE,
+    OFFICIAL_PORTAL,
+}
+
+data class ResolvedPdfFile(
+    val file: File,
+    val source: PdfOpenSource,
 )
 
 class NoticeRepository(
@@ -123,6 +135,9 @@ class NoticeRepository(
                     val fresh = freshById[existing.id]
                     if (fresh != null && fresh != existing) {
                         changed = true
+                        if (fresh.isRemoved) {
+                            deleteCachedPdf(fresh.id)
+                        }
                         fresh
                     } else {
                         existing
@@ -154,20 +169,108 @@ class NoticeRepository(
         resp.sources
     }
 
-    fun getCachedPdfFile(noticeId: String): File? {
+    private fun shaFileFor(noticeId: String): File = File(pdfDir, "$noticeId.sha256")
+
+    private fun readStoredSha256(noticeId: String): String? {
+        val file = shaFileFor(noticeId)
+        if (!file.exists()) return null
+        return runCatching { file.readText().trim().lowercase().takeIf { it.isNotEmpty() } }.getOrNull()
+    }
+
+    private fun writeStoredSha256(noticeId: String, sha256: String) {
+        runCatching { writeTextAtomically(shaFileFor(noticeId), sha256.trim().lowercase()) }
+    }
+
+    fun deleteCachedPdf(noticeId: String) {
+        runCatching { File(pdfDir, "$noticeId.pdf").delete() }
+        runCatching { shaFileFor(noticeId).delete() }
+    }
+
+    fun getCachedPdfFile(noticeId: String, expectedSha256: String? = null): File? {
         val file = File(pdfDir, "$noticeId.pdf")
-        return if (file.exists() && file.length() > 100) file else null
+        if (!file.exists() || file.length() <= 100L) return null
+        val cleanExpected = expectedSha256?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
+        if (cleanExpected != null) {
+            val storedSha = readStoredSha256(noticeId)
+            if (storedSha != null && storedSha != cleanExpected) {
+                return null
+            }
+        }
+        return file
     }
 
     fun getCachedPdfIds(items: List<NoticeItem>): Set<String> =
-        items.filter { getCachedPdfFile(it.id) != null }.map { it.id }.toSet()
+        items
+            .filter { !it.isRemoved && getCachedPdfFile(it.id, it.pdfSha256) != null }
+            .map { it.id }
+            .toSet()
 
-    suspend fun getOrDownloadPdf(notice: NoticeItem): File {
-        getCachedPdfFile(notice.id)?.let { return it }
-        val url = notice.cachedPdfUrl?.takeIf { it.isNotBlank() }
-            ?: throw IllegalStateException("Archived notice — open directly via official ${notice.sourceTag} link")
+    suspend fun getOrDownloadPdf(
+        notice: NoticeItem,
+        protectedIds: Set<String> = emptySet(),
+    ): ResolvedPdfFile = withContext(Dispatchers.IO) {
+        if (notice.isRemoved) {
+            deleteCachedPdf(notice.id)
+            throw PdfDownloadException(
+                message = "This notice was removed from the official ${notice.sourceTag} portal.",
+                canFallbackToBrowser = true,
+            )
+        }
+
+        getCachedPdfFile(notice.id, notice.pdfSha256)?.let { existing ->
+            runCatching { existing.setLastModified(System.currentTimeMillis()) }
+            return@withContext ResolvedPdfFile(existing, PdfOpenSource.LOCAL_DEVICE)
+        }
+
+        // Remove any stale local copy before downloading fresh bytes
+        deleteCachedPdf(notice.id)
+
         val target = File(pdfDir, "${notice.id}.pdf")
-        return api.downloadPdf(url, target)
+        val mirrorUrl = notice.cachedPdfUrl?.takeIf { it.isNotBlank() }
+
+        if (mirrorUrl != null) {
+            val mirrorResult = runCatching { api.downloadPdf(mirrorUrl, target) }
+            mirrorResult.getOrNull()?.let { downloaded ->
+                writeStoredSha256(notice.id, downloaded.sha256)
+                pruneLocalPdfCacheIfNeeded(protectedIds + notice.id)
+                return@withContext ResolvedPdfFile(downloaded.file, PdfOpenSource.SERVER_CACHE)
+            }
+            // If the temporary R2 copy was pruned, withdrawn, or unreachable,
+            // fall through and fetch live from the official portal URL.
+        }
+
+        val officialUrl = notice.officialUrl.takeIf { it.isNotBlank() }
+            ?: throw PdfDownloadException("Official PDF link is unavailable for this notice.")
+        val officialDownloaded = api.downloadPdf(officialUrl, target)
+        writeStoredSha256(notice.id, officialDownloaded.sha256)
+        pruneLocalPdfCacheIfNeeded(protectedIds + notice.id)
+        ResolvedPdfFile(officialDownloaded.file, PdfOpenSource.OFFICIAL_PORTAL)
+    }
+
+    internal fun pruneLocalPdfCacheIfNeeded(
+        protectedIds: Set<String>,
+        maxNonProtectedBytes: Long = MAX_LOCAL_PDF_CACHE_BYTES,
+        maxNonProtectedCount: Int = MAX_LOCAL_PDF_CACHE_COUNT,
+    ) {
+        val pdfFiles = pdfDir.listFiles()
+            ?.filter { it.isFile && it.name.endsWith(".pdf") }
+            ?: return
+        val evictable = pdfFiles
+            .filter { it.nameWithoutExtension !in protectedIds }
+            .sortedBy { it.lastModified() }
+
+        var totalBytes = evictable.sumOf { it.length() }
+        var remainingCount = evictable.size
+
+        for (candidate in evictable) {
+            if (totalBytes <= maxNonProtectedBytes && remainingCount <= maxNonProtectedCount) {
+                break
+            }
+            val size = candidate.length()
+            deleteCachedPdf(candidate.nameWithoutExtension)
+            totalBytes -= size
+            remainingCount -= 1
+        }
     }
 
     suspend fun getCacheStats(): CacheStats = withContext(Dispatchers.IO) {
@@ -197,6 +300,8 @@ class NoticeRepository(
 
     companion object {
         const val PAGE_SIZE = 50
+        const val MAX_LOCAL_PDF_CACHE_BYTES = 120L * 1024L * 1024L
+        const val MAX_LOCAL_PDF_CACHE_COUNT = 60
         private val savedFileLock = Any()
     }
 }

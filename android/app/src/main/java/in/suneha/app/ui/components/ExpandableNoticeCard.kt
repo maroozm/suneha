@@ -597,10 +597,12 @@ fun ExpandableNoticeCard(
                     }
 
                     // Concentric Action Strip (14dp corner radius inside 24dp card; min 44dp height)
-                    val hasFastPdf = isPdfCached || !notice.cachedPdfUrl.isNullOrBlank()
-                    val showReminderAction = isReminded ||
-                        isFutureOrToday(notice.applyEndDate) ||
-                        isFutureOrToday(notice.eventDate)
+                    val hasServerCopy = !notice.cachedPdfUrl.isNullOrBlank()
+                    val showReminderAction = !notice.isRemoved && (
+                        isReminded ||
+                            isFutureOrToday(notice.applyEndDate) ||
+                            isFutureOrToday(notice.eventDate)
+                        )
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -609,7 +611,7 @@ fun ExpandableNoticeCard(
                     ) {
                         Button(
                             onClick = {
-                                if (hasFastPdf) {
+                                if (!notice.isRemoved) {
                                     onOpenPdf()
                                 } else {
                                     runCatching {
@@ -646,7 +648,7 @@ fun ExpandableNoticeCard(
                                 )
                                 Spacer(Modifier.width(7.dp))
                                 Text(
-                                    text = "Opening…",
+                                    text = if (hasServerCopy) "Opening…" else "Fetching…",
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.SemiBold,
                                     maxLines = 1,
@@ -654,20 +656,21 @@ fun ExpandableNoticeCard(
                                 )
                             } else {
                                 Icon(
-                                    imageVector = if (hasFastPdf) {
-                                        Icons.Rounded.PictureAsPdf
-                                    } else {
+                                    imageVector = if (notice.isRemoved) {
                                         Icons.AutoMirrored.Rounded.OpenInNew
+                                    } else {
+                                        Icons.Rounded.PictureAsPdf
                                     },
                                     contentDescription = null,
                                     modifier = Modifier.size(16.dp),
                                 )
                                 Spacer(Modifier.width(6.dp))
                                 Text(
-                                    text = if (isPdfCached || !notice.cachedPdfUrl.isNullOrBlank()) {
-                                        "Read PDF"
-                                    } else {
-                                        "Official ${notice.sourceTag} PDF"
+                                    text = when {
+                                        notice.isRemoved -> "Check Portal"
+                                        isPdfCached -> "Saved PDF"
+                                        hasServerCopy -> "Read PDF"
+                                        else -> "Open PDF"
                                     },
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.SemiBold,
@@ -727,10 +730,6 @@ fun ExpandableNoticeCard(
                                     }
                                     appendLine()
                                     append("Official (${notice.sourceTag}): ${notice.officialUrl}")
-                                    notice.cachedPdfUrl?.takeIf { it.isNotBlank() }?.let { cachedUrl ->
-                                        appendLine()
-                                        append("Fast PDF mirror: $cachedUrl")
-                                    }
                                 }
                                 val sendIntent = Intent(Intent.ACTION_SEND).apply {
                                     type = "text/plain"
@@ -837,9 +836,10 @@ private fun buildOverviewFacts(
         }
     }.joinToString(" · ").ifEmpty {
         when {
-            isPdfCached -> "Saved offline"
-            !notice.cachedPdfUrl.isNullOrBlank() -> "Fast mirror"
-            else -> ""
+            notice.isRemoved -> "Removed"
+            isPdfCached -> "Saved on device"
+            !notice.cachedPdfUrl.isNullOrBlank() -> "Cached copy"
+            else -> "Official link"
         }
     }
     if (pdfFact.isNotEmpty()) {

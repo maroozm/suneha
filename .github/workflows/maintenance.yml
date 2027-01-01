@@ -1,0 +1,78 @@
+name: Daily Notice Maintenance
+
+on:
+  schedule:
+    # Once every 24 hours at 21:15 UTC (02:45 IST, off-peak for .nic.in portals)
+    - cron: "15 21 * * *"
+  workflow_dispatch:
+    inputs:
+      audit_days:
+        description: "Audit official PDFs for notices up to N days old"
+        type: string
+        default: "15"
+      prune_days:
+        description: "Expire R2 cached PDFs older than N days (D1 summaries are kept)"
+        type: string
+        default: "14"
+      site:
+        description: "Optional comma-separated site_key filter (e.g. jkssb,jkpsc)"
+        type: string
+        default: ""
+      dry_run:
+        description: "Log audit/prune actions without modifying D1 or R2"
+        type: boolean
+        default: false
+
+concurrency:
+  group: suneha-daily-maintenance
+  cancel-in-progress: false
+
+jobs:
+  maintain:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: scraper
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Set up Python
+        run: uv python install 3.12
+
+      - name: Install scraper dependencies
+        run: uv sync
+
+      - name: Audit recent notices & prune expired R2 PDFs
+        env:
+          SUNEHA_API_URL: ${{ secrets.SUNEHA_API_URL }}
+          SUNEHA_INGEST_KEY: ${{ secrets.SUNEHA_INGEST_KEY }}
+          INDIA_RELAY_URL: ${{ secrets.INDIA_RELAY_URL }}
+          INDIA_RELAY_KEY: ${{ secrets.INDIA_RELAY_KEY }}
+          INDIA_HTTP_PROXY: ${{ secrets.INDIA_HTTP_PROXY }}
+          PDF_RETENTION_DAYS: "14"
+          NOTICE_AUDIT_DAYS: "15"
+        run: |
+          if [ -z "$SUNEHA_API_URL" ] || [ -z "$SUNEHA_INGEST_KEY" ]; then
+            echo "SUNEHA_API_URL / SUNEHA_INGEST_KEY secrets are not set. Skipping maintenance."
+            exit 0
+          fi
+          ARGS=(
+            "maintain"
+            "--audit-days" "${{ inputs.audit_days || '15' }}"
+            "--prune-days" "${{ inputs.prune_days || '14' }}"
+          )
+          if [ -n "${{ inputs.site }}" ]; then
+            ARGS+=("--site" "${{ inputs.site }}")
+          fi
+          if [ "${{ inputs.dry_run }}" = "true" ]; then
+            ARGS+=("--dry-run")
+          fi
+          uv run suneha-scraper "${ARGS[@]}"

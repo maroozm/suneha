@@ -5,20 +5,26 @@ import logging
 import os
 import sys
 import time
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import httpx
 
-from suneha_scraper.adapters import get_adapters
+from suneha_scraper.adapters import get_adapters, site_requires_indian_ip
 from suneha_scraper.adapters.jkssb import filter_notices_since
-from suneha_scraper.api_client import SunehaApiClient
-from suneha_scraper.config import ScraperConfig, normalize_cutoff_date, should_cache_pdf
+from suneha_scraper.api_client import AuditNoticeItem, SunehaApiClient
+from suneha_scraper.config import (
+    ScraperConfig,
+    normalize_cutoff_date,
+    resolve_effective_pdf_cutoff,
+    should_cache_pdf,
+)
 from suneha_scraper.http_client import (
     create_http_client,
     download_pdf,
     fetch_page,
     head_pdf_metadata,
+    probe_pdf_liveness,
 )
 from suneha_scraper.models import ScrapedNotice
 from suneha_scraper.notifier import FcmNotifier
@@ -51,17 +57,21 @@ def run_dry_run(
     cache_pdfs_after: str | None = None,
 ) -> int:
     adapters = get_adapters(source_ids)
+    today_iso = datetime.now(UTC).strftime("%Y-%m-%d")
     effective_cutoff = (
         normalize_cutoff_date(cache_pdfs_after)
         if cache_pdfs_after is not None
-        else config.pdf_cache_after_date
+        else resolve_effective_pdf_cutoff(
+            config.pdf_cache_after_date,
+            config.pdf_retention_days,
+            today_iso,
+        )
     )
     effective_since = (
         normalize_cutoff_date(since_date)
         if since_date is not None
         else config.min_notice_date
     )
-    today_iso = datetime.now(UTC).strftime("%Y-%m-%d")
 
     summarizer = (
         GeminiSummarizer(
@@ -160,17 +170,21 @@ def run_sync(
 ) -> int:
     adapters = get_adapters(source_ids)
     api = SunehaApiClient(config.api_url, config.ingest_key, timeout=config.http_timeout_seconds)
+    today_iso = datetime.now(UTC).strftime("%Y-%m-%d")
     effective_cutoff = (
         normalize_cutoff_date(cache_pdfs_after)
         if cache_pdfs_after is not None
-        else config.pdf_cache_after_date
+        else resolve_effective_pdf_cutoff(
+            config.pdf_cache_after_date,
+            config.pdf_retention_days,
+            today_iso,
+        )
     )
     effective_since = (
         normalize_cutoff_date(since_date)
         if since_date is not None
         else config.min_notice_date
     )
-    today_iso = datetime.now(UTC).strftime("%Y-%m-%d")
 
     summarizer = (
         GeminiSummarizer(
@@ -331,7 +345,7 @@ def run_sync(
                             item.hint_date, effective_cutoff, today_iso
                         )
 
-                        # Path A: Pre-cutoff / historical notice -> metadata + official JKSSB link only
+                        # Path A: Pre-cutoff / historical notice -> metadata + official portal link only
                         if not want_pdf_cache:
                             needs_resummarize = bool(
                                 existing is not None
@@ -344,20 +358,28 @@ def run_sync(
                                 and existing.has_cached_pdf
                                 and prune_pdfs_through
                             )
+                            needs_restore = bool(
+                                existing is not None and existing.removed_at is not None
+                            )
                             if existing is not None and not (
-                                needs_resummarize or needs_pdf_uncache
+                                needs_resummarize or needs_pdf_uncache or needs_restore
                             ):
                                 continue
                             metadata_only_queue.append((item, existing is not None))
                             processed_in_run.add(item.id)
                             continue
 
-                        # Path B: Post-cutoff notice (> PDF_CACHE_AFTER_DATE) -> full PDF download + R2 cache
+                        # Path B: Post-cutoff notice (> effective cutoff) -> full PDF download + R2 cache
                         is_update = False
+                        needs_restore = bool(
+                            existing is not None and existing.removed_at is not None
+                        )
                         needs_resummarize = bool(
                             existing is not None
-                            and (not existing.ai_summarized or not existing.has_cached_pdf)
-                            and force
+                            and (
+                                needs_restore
+                                or ((not existing.ai_summarized or not existing.has_cached_pdf) and force)
+                            )
                         )
 
                         if existing is not None and not needs_resummarize:
@@ -529,6 +551,146 @@ def run_sync(
     return exit_code
 
 
+def run_maintain(
+    config: ScraperConfig,
+    *,
+    audit_days: int,
+    prune_days: int,
+    confirm_threshold: int = 2,
+    site: str | None = None,
+    skip_audit: bool = False,
+    skip_prune: bool = False,
+    dry_run: bool = False,
+) -> int:
+    """Run daily notice maintenance:
+    1. Verify official PDFs for recent notices (<= audit_days) are still live on official portals.
+    2. Prune R2 cached PDF binaries older than prune_days while keeping D1 summaries and links.
+    """
+    api = SunehaApiClient(config.api_url, config.ingest_key, timeout=config.http_timeout_seconds)
+    in_github_actions = os.getenv("GITHUB_ACTIONS", "").lower() == "true"
+    has_india_route = bool(
+        (config.india_relay_url and config.india_relay_key) or config.india_http_proxy
+    )
+    exit_code = 0
+
+    try:
+        if not skip_audit:
+            try:
+                recent_items = api.get_recent_notices_for_audit(days=audit_days, site=site)
+            except Exception as exc:
+                logger.exception("Failed to fetch recent notices for liveness audit: %s", exc)
+                return 1
+
+            logger.info(
+                "Auditing %d recent active notice(s) from the last %d day(s) (confirm_threshold=%d, dry_run=%s)...",
+                len(recent_items),
+                audit_days,
+                confirm_threshold,
+                dry_run,
+            )
+
+            by_site: dict[str, list[AuditNoticeItem]] = {}
+            for item in recent_items:
+                by_site.setdefault(item.site_key.lower(), []).append(item)
+
+            audit_results: list[dict[str, str]] = []
+            counts = {"alive": 0, "missing": 0, "error": 0, "skipped_geofence": 0}
+
+            with (
+                create_http_client(config.http_timeout_seconds) as default_http,
+                create_http_client(
+                    config.http_timeout_seconds,
+                    proxy_url=config.india_http_proxy,
+                    relay_url=config.india_relay_url,
+                    relay_key=config.india_relay_key,
+                    connect_timeout_seconds=8.0
+                    if (in_github_actions and not has_india_route)
+                    else 20.0,
+                ) as india_http,
+            ):
+                for site_key, site_items in by_site.items():
+                    needs_india = site_requires_indian_ip(site_key)
+                    if needs_india and in_github_actions and not has_india_route:
+                        logger.warning(
+                            "Skipping liveness audit for %d %s notice(s): no India relay/proxy configured in GitHub Actions.",
+                            len(site_items),
+                            site_key,
+                        )
+                        counts["skipped_geofence"] += len(site_items)
+                        continue
+
+                    http = india_http if needs_india else default_http
+                    for item in site_items:
+                        verdict = probe_pdf_liveness(http, item.official_url, site_key=site_key)
+                        counts[verdict] += 1
+                        audit_results.append({"id": item.id, "status": verdict})
+                        if verdict == "missing":
+                            logger.warning(
+                                "Audit MISSING [%s] id=%s (prior_missing=%d, r2=%s) url=%s",
+                                site_key,
+                                item.id,
+                                item.missing_checks,
+                                item.has_cached_pdf,
+                                item.official_url,
+                            )
+                        elif dry_run:
+                            logger.info(
+                                "Audit %s [%s] id=%s url=%s",
+                                verdict.upper(),
+                                site_key,
+                                item.id,
+                                item.official_url,
+                            )
+                        if config.request_delay_seconds > 0:
+                            time.sleep(min(config.request_delay_seconds, 0.35))
+
+            logger.info(
+                "Audit probes finished: alive=%d, missing=%d, error=%d, skipped_geofence=%d",
+                counts["alive"],
+                counts["missing"],
+                counts["error"],
+                counts["skipped_geofence"],
+            )
+
+            if audit_results and not dry_run:
+                try:
+                    submit_res = api.submit_audit_results(
+                        audit_results,
+                        confirm_threshold=confirm_threshold,
+                    )
+                    logger.info("Audit results saved: %s", submit_res)
+                except Exception as exc:
+                    logger.exception("Failed to submit audit results: %s", exc)
+                    exit_code = 1
+
+        if not skip_prune and prune_days > 0:
+            prune_cutoff = (
+                datetime.now(UTC).date() - timedelta(days=prune_days)
+            ).isoformat()
+            if dry_run:
+                logger.info(
+                    "Dry-run: would prune R2 cached PDFs issued on or before %s (%d-day retention).",
+                    prune_cutoff,
+                    prune_days,
+                )
+            else:
+                try:
+                    prune_res = api.prune_cached_pdfs(on_or_before=prune_cutoff)
+                    logger.info(
+                        "Pruned %s cached R2 PDF(s) on or before %s (%d-day retention).",
+                        prune_res.get("pruned", 0),
+                        prune_cutoff,
+                        prune_days,
+                    )
+                except Exception as exc:
+                    logger.exception("Failed to prune expired R2 PDFs: %s", exc)
+                    exit_code = 1
+    finally:
+        api.close()
+
+    return exit_code
+
+
 def run_test_push(
     config: ScraperConfig,
     service_account_path: str | None,
@@ -646,6 +808,49 @@ def cli(argv: list[str] | None = None) -> None:
         help="Remove cached R2 PDFs on or before YYYY-MM-DD while keeping D1 metadata",
     )
 
+    p_maintain = sub.add_parser(
+        "maintain",
+        help="Run daily maintenance: audit recent official PDFs for removal and prune expired R2 PDFs",
+    )
+    p_maintain.add_argument(
+        "--audit-days",
+        type=int,
+        default=None,
+        help="Check notices issued/discovered within the last N days (default: NOTICE_AUDIT_DAYS=15)",
+    )
+    p_maintain.add_argument(
+        "--prune-days",
+        type=int,
+        default=None,
+        help="Delete R2 cached PDF binaries older than N days while keeping D1 metadata (default: PDF_RETENTION_DAYS=14)",
+    )
+    p_maintain.add_argument(
+        "--confirm-threshold",
+        type=int,
+        default=2,
+        help="Consecutive missing checks required before marking a notice removed (default: 2)",
+    )
+    p_maintain.add_argument(
+        "--site",
+        default=None,
+        help="Optional comma-separated site_key filter for the audit step (e.g. jkssb,jkpsc)",
+    )
+    p_maintain.add_argument(
+        "--skip-audit",
+        action="store_true",
+        help="Skip the official PDF liveness audit step",
+    )
+    p_maintain.add_argument(
+        "--skip-prune",
+        action="store_true",
+        help="Skip the R2 PDF expiry prune step",
+    )
+    p_maintain.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Probe official PDFs and log results without mutating D1/R2",
+    )
+
     p_test = sub.add_parser(
         "test-push", help="Send a real FCM verification push to a topic or device token"
     )
@@ -677,6 +882,21 @@ def cli(argv: list[str] | None = None) -> None:
             args.summarize,
             since_date=args.since,
             cache_pdfs_after=args.cache_pdfs_after,
+        )
+    elif args.command == "maintain":
+        code = run_maintain(
+            config,
+            audit_days=(
+                args.audit_days if args.audit_days is not None else config.notice_audit_days
+            ),
+            prune_days=(
+                args.prune_days if args.prune_days is not None else config.pdf_retention_days
+            ),
+            confirm_threshold=args.confirm_threshold,
+            site=args.site,
+            skip_audit=args.skip_audit,
+            skip_prune=args.skip_prune,
+            dry_run=args.dry_run,
         )
     elif args.command == "test-push":
         code = run_test_push(

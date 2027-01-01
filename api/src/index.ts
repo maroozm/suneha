@@ -1,4 +1,5 @@
 import {
+  NoticeAuditResultsPayload,
   NoticeDto,
   NoticeRow,
   SourceRow,
@@ -19,10 +20,22 @@ export const CORS_HEADERS: Record<string, string> = {
 export const PUBLIC_CACHE_CONTROL =
   "public, max-age=60, s-maxage=180, stale-while-revalidate=60";
 
+export const PDF_CACHE_CONTROL =
+  "public, max-age=3600, s-maxage=3600, must-revalidate";
+
 const SYNC_RUN_RETENTION_DAYS = 14;
+const DEFAULT_AUDIT_DAYS = 15;
+const MAX_AUDIT_DAYS = 30;
+const DEFAULT_AUDIT_LIMIT = 500;
+const DEFAULT_REMOVE_CONFIRM_THRESHOLD = 2;
 const KNOWN_NOTICES_LIMIT = 1000;
 export const ALPHA_APK_R2_KEY = "releases/suneha-alpha-latest.apk";
 const MAX_RELEASE_NOTES_CHARS = 600;
+
+function isoDateDaysAgo(days: number, nowMs = Date.now()): string {
+  const safeDays = Math.max(0, Math.floor(days));
+  return new Date(nowMs - safeDays * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+}
 
 function decodeBase64Utf8(encoded: string): string | null {
   try {
@@ -106,12 +119,13 @@ export function safeJsonArray(raw: string | null | undefined): string[] {
 }
 
 export function toNoticeDto(row: NoticeRow, origin: string): NoticeDto {
+  const isRemoved = Boolean(row.removed_at);
   return {
     id: row.id,
     site_key: row.site_key,
     source_id: row.source_id,
     official_url: row.official_url,
-    cached_pdf_url: row.pdf_r2_key ? `${origin}/v1/notices/${row.id}/pdf` : null,
+    cached_pdf_url: !isRemoved && row.pdf_r2_key ? `${origin}/v1/notices/${row.id}/pdf` : null,
     raw_title: row.raw_title,
     category: row.category,
     advt_number: row.advt_number,
@@ -130,9 +144,12 @@ export function toNoticeDto(row: NoticeRow, origin: string): NoticeDto {
     highlights: safeJsonArray(row.highlights_json),
     ai_summarized: row.ai_summarized === 1,
     ai_model: row.ai_model,
+    pdf_sha256: isRemoved ? null : row.pdf_sha256,
     pdf_size_bytes: row.pdf_size_bytes,
     pdf_page_count: row.pdf_page_count,
     pdf_is_scanned: row.pdf_is_scanned === 1,
+    is_removed: isRemoved,
+    removed_at: row.removed_at ?? null,
     discovered_at: row.discovered_at,
     updated_at: row.updated_at,
   };
@@ -198,7 +215,7 @@ export default {
          FROM sources WHERE enabled = 1 ORDER BY id`
       ).all();
       const totalRow = await env.DB.prepare(
-        `SELECT COUNT(*) AS count FROM notices`
+        `SELECT COUNT(*) AS count FROM notices WHERE removed_at IS NULL`
       ).first<{ count: number }>();
       const watcherRow = await env.DB.prepare(
         `SELECT last_dispatched_at, last_dispatch_reason, last_dispatch_status, updated_at
@@ -251,7 +268,7 @@ export default {
       const rawOffset = Number.parseInt(url.searchParams.get("offset") ?? "0", 10);
       const offset = Number.isFinite(rawOffset) ? Math.max(rawOffset, 0) : 0;
 
-      const where: string[] = [];
+      const where: string[] = ["removed_at IS NULL"];
       const params: (string | number)[] = [];
 
       if (site) {
@@ -319,7 +336,7 @@ export default {
     if ((method === "GET" || method === "HEAD") && pdfMatch?.[1]) {
       const id = decodeURIComponent(pdfMatch[1]);
       const row = await env.DB.prepare(
-        `SELECT id, pdf_r2_key, pdf_sha256, official_url FROM notices WHERE id = ?`
+        `SELECT id, pdf_r2_key, pdf_sha256, official_url, removed_at FROM notices WHERE id = ?`
       )
         .bind(id)
         .first<{
@@ -327,15 +344,23 @@ export default {
           pdf_r2_key: string | null;
           pdf_sha256: string | null;
           official_url: string;
+          removed_at: string | null;
         }>();
 
-      if (!row || !row.pdf_r2_key) {
+      if (!row || !row.pdf_r2_key || row.removed_at) {
         return jsonResponse({ error: "Cached PDF not found" }, 404, CORS_HEADERS);
       }
 
       const expectedEtag = row.pdf_sha256 ? `"${row.pdf_sha256}"` : null;
       if (expectedEtag && etagMatches(request.headers.get("If-None-Match"), expectedEtag)) {
-        return new Response(null, { status: 304, headers: CORS_HEADERS });
+        return new Response(null, {
+          status: 304,
+          headers: {
+            ...CORS_HEADERS,
+            "Cache-Control": PDF_CACHE_CONTROL,
+            ETag: expectedEtag,
+          },
+        });
       }
 
       const object = await env.PDFS.get(row.pdf_r2_key);
@@ -345,7 +370,7 @@ export default {
 
       const headers = new Headers(CORS_HEADERS);
       headers.set("Content-Type", "application/pdf");
-      headers.set("Cache-Control", "public, max-age=31536000, immutable");
+      headers.set("Cache-Control", PDF_CACHE_CONTROL);
       headers.set("Content-Disposition", `inline; filename="suneha-${row.id}.pdf"`);
       headers.set("X-Official-Source", row.official_url);
       headers.set("ETag", expectedEtag ?? object.httpEtag);
@@ -490,7 +515,7 @@ export default {
           return jsonResponse({ error: "Source not found" }, 404);
         }
         const { results } = await env.DB.prepare(
-          `SELECT id, official_url, pdf_r2_key, pdf_sha256, pdf_last_modified, notified_at, ai_summarized
+          `SELECT id, official_url, pdf_r2_key, pdf_sha256, pdf_last_modified, notified_at, ai_summarized, removed_at
            FROM notices WHERE site_key = ?
            ORDER BY discovered_at DESC
            LIMIT ?`
@@ -500,11 +525,179 @@ export default {
         return jsonResponse({ source, known_notices: results });
       }
 
+      if (method === "GET" && path === "/internal/notices/recent-audit") {
+        const rawDays = Number.parseInt(
+          url.searchParams.get("days") ?? String(DEFAULT_AUDIT_DAYS),
+          10
+        );
+        const days = Number.isFinite(rawDays)
+          ? Math.min(Math.max(rawDays, 1), MAX_AUDIT_DAYS)
+          : DEFAULT_AUDIT_DAYS;
+        const rawLimit = Number.parseInt(
+          url.searchParams.get("limit") ?? String(DEFAULT_AUDIT_LIMIT),
+          10
+        );
+        const limit = Number.isFinite(rawLimit)
+          ? Math.min(Math.max(rawLimit, 1), 1000)
+          : DEFAULT_AUDIT_LIMIT;
+        const cutoffDate = isoDateDaysAgo(days);
+        const siteParam = url.searchParams.get("site")?.trim();
+
+        const where: string[] = [
+          "removed_at IS NULL",
+          "COALESCE(issued_date, substr(discovered_at, 1, 10)) >= ?",
+        ];
+        const params: (string | number)[] = [cutoffDate];
+
+        if (siteParam) {
+          const sites = siteParam
+            .split(",")
+            .map((s) => s.trim().toLowerCase())
+            .filter((s) => s.length > 0);
+          if (sites.length === 1) {
+            where.push("site_key = ?");
+            params.push(sites[0]!);
+          } else if (sites.length > 1) {
+            where.push(`site_key IN (${sites.map(() => "?").join(", ")})`);
+            params.push(...sites);
+          }
+        }
+
+        const { results } = await env.DB.prepare(
+          `SELECT id, site_key, source_id, official_url, issued_date, discovered_at,
+                  pdf_r2_key, missing_checks, last_verified_at
+           FROM notices
+           WHERE ${where.join(" AND ")}
+           ORDER BY COALESCE(issued_date, substr(discovered_at, 1, 10)) DESC, discovered_at DESC
+           LIMIT ?`
+        )
+          .bind(...params, limit)
+          .all();
+
+        return jsonResponse({
+          cutoff_date: cutoffDate,
+          days,
+          count: results.length,
+          items: results,
+        });
+      }
+
+      if (method === "POST" && path === "/internal/notices/audit-results") {
+        const body = (await request.json().catch(() => ({}))) as Partial<NoticeAuditResultsPayload>;
+        if (!Array.isArray(body.results)) {
+          return jsonResponse({ error: "results array is required" }, 400);
+        }
+        const rawThreshold =
+          typeof body.confirm_threshold === "number"
+            ? Math.floor(body.confirm_threshold)
+            : DEFAULT_REMOVE_CONFIRM_THRESHOLD;
+        const confirmThreshold = Math.min(Math.max(rawThreshold, 1), 5);
+        const now = new Date().toISOString();
+
+        let alive = 0;
+        let missingPending = 0;
+        let confirmedRemoved = 0;
+        let r2Deleted = 0;
+        let errors = 0;
+
+        for (const entry of body.results) {
+          const noticeId = typeof entry?.id === "string" ? entry.id.trim() : "";
+          const status = entry?.status;
+          if (!noticeId) continue;
+
+          if (status === "alive") {
+            const res = await env.DB.prepare(
+              `UPDATE notices
+               SET missing_checks = 0,
+                   last_verified_at = ?
+               WHERE id = ? AND removed_at IS NULL`
+            )
+              .bind(now, noticeId)
+              .run();
+            if ((res.meta?.changes ?? 0) > 0) {
+              alive += 1;
+            }
+          } else if (status === "missing") {
+            const row = await env.DB.prepare(
+              `SELECT id, pdf_r2_key, missing_checks, removed_at FROM notices WHERE id = ?`
+            )
+              .bind(noticeId)
+              .first<{
+                id: string;
+                pdf_r2_key: string | null;
+                missing_checks: number | null;
+                removed_at: string | null;
+              }>();
+
+            if (!row || row.removed_at) continue;
+
+            if (row.pdf_r2_key) {
+              await env.PDFS.delete(row.pdf_r2_key).catch(() => undefined);
+              r2Deleted += 1;
+            }
+
+            const nextMissing = (row.missing_checks ?? 0) + 1;
+            if (nextMissing >= confirmThreshold) {
+              await env.DB.prepare(
+                `UPDATE notices
+                 SET removed_at = ?,
+                     pdf_r2_key = NULL,
+                     pdf_last_modified = NULL,
+                     missing_checks = ?,
+                     last_verified_at = ?,
+                     updated_at = ?
+                 WHERE id = ?`
+              )
+                .bind(now, nextMissing, now, now, noticeId)
+                .run();
+              confirmedRemoved += 1;
+            } else {
+              // Strike 1: immediately drop the R2 mirror so withdrawn PDFs stop being served,
+              // while keeping the notice visible until a second check confirms permanent deletion.
+              await env.DB.prepare(
+                `UPDATE notices
+                 SET pdf_r2_key = NULL,
+                     pdf_last_modified = NULL,
+                     missing_checks = ?,
+                     last_verified_at = ?,
+                     updated_at = ?
+                 WHERE id = ?`
+              )
+                .bind(nextMissing, now, now, noticeId)
+                .run();
+              missingPending += 1;
+            }
+          } else {
+            errors += 1;
+          }
+        }
+
+        return jsonResponse({
+          ok: true,
+          confirm_threshold: confirmThreshold,
+          alive,
+          missing_pending: missingPending,
+          confirmed_removed: confirmedRemoved,
+          r2_deleted: r2Deleted,
+          errors,
+        });
+      }
+
       if (method === "POST" && path === "/internal/pdfs/prune") {
-        const body = (await request.json().catch(() => ({}))) as { on_or_before?: string };
-        const cutoff = body.on_or_before?.trim();
+        const body = (await request.json().catch(() => ({}))) as {
+          on_or_before?: string;
+          retention_days?: number;
+        };
+        let cutoff = body.on_or_before?.trim();
+        if (!cutoff && typeof body.retention_days === "number" && Number.isFinite(body.retention_days)) {
+          const clampedDays = Math.min(Math.max(Math.floor(body.retention_days), 1), 365);
+          cutoff = isoDateDaysAgo(clampedDays);
+        }
         if (!cutoff || !/^\d{4}-\d{2}-\d{2}$/.test(cutoff)) {
-          return jsonResponse({ error: "on_or_before (YYYY-MM-DD) is required" }, 400);
+          return jsonResponse(
+            { error: "on_or_before (YYYY-MM-DD) or retention_days is required" },
+            400
+          );
         }
         const { results } = await env.DB.prepare(
           `SELECT id, pdf_r2_key FROM notices
@@ -525,10 +718,7 @@ export default {
           await env.DB.prepare(
             `UPDATE notices
              SET pdf_r2_key = NULL,
-                 pdf_sha256 = NULL,
                  pdf_last_modified = NULL,
-                 pdf_size_bytes = NULL,
-                 pdf_page_count = NULL,
                  updated_at = ?
              WHERE pdf_r2_key IS NOT NULL
                AND COALESCE(issued_date, substr(discovered_at, 1, 10)) <= ?`
@@ -693,11 +883,13 @@ export default {
               ai_summarized = excluded.ai_summarized,
               ai_model = excluded.ai_model,
               pdf_r2_key = CASE WHEN ? THEN NULL ELSE COALESCE(excluded.pdf_r2_key, notices.pdf_r2_key) END,
-              pdf_sha256 = CASE WHEN ? THEN NULL ELSE COALESCE(excluded.pdf_sha256, notices.pdf_sha256) END,
+              pdf_sha256 = COALESCE(excluded.pdf_sha256, notices.pdf_sha256),
               pdf_last_modified = CASE WHEN ? THEN NULL ELSE COALESCE(excluded.pdf_last_modified, notices.pdf_last_modified) END,
-              pdf_size_bytes = CASE WHEN ? THEN NULL ELSE COALESCE(excluded.pdf_size_bytes, notices.pdf_size_bytes) END,
-              pdf_page_count = CASE WHEN ? THEN NULL ELSE COALESCE(excluded.pdf_page_count, notices.pdf_page_count) END,
-              pdf_is_scanned = CASE WHEN ? THEN 0 ELSE excluded.pdf_is_scanned END,
+              pdf_size_bytes = COALESCE(excluded.pdf_size_bytes, notices.pdf_size_bytes),
+              pdf_page_count = COALESCE(excluded.pdf_page_count, notices.pdf_page_count),
+              pdf_is_scanned = CASE WHEN excluded.pdf_sha256 IS NOT NULL THEN excluded.pdf_is_scanned ELSE notices.pdf_is_scanned END,
+              removed_at = NULL,
+              missing_checks = 0,
               notified_at = COALESCE(notices.notified_at, excluded.notified_at),
               updated_at = excluded.updated_at`
         )
@@ -725,18 +917,14 @@ export default {
             payload.ai_summarized ? 1 : 0,
             payload.ai_model ?? null,
             clearPdf ? null : (payload.pdf_r2_key ?? null),
-            clearPdf ? null : (payload.pdf_sha256 ?? null),
+            payload.pdf_sha256 ?? null,
             clearPdf ? null : (payload.pdf_last_modified ?? null),
-            clearPdf ? null : (payload.pdf_size_bytes ?? null),
-            clearPdf ? null : (payload.pdf_page_count ?? null),
-            clearPdf ? 0 : (payload.pdf_is_scanned ? 1 : 0),
+            payload.pdf_size_bytes ?? null,
+            payload.pdf_page_count ?? null,
+            payload.pdf_is_scanned ? 1 : 0,
             notifiedAt,
             now,
             now,
-            clearPdf ? 1 : 0,
-            clearPdf ? 1 : 0,
-            clearPdf ? 1 : 0,
-            clearPdf ? 1 : 0,
             clearPdf ? 1 : 0,
             clearPdf ? 1 : 0
           )

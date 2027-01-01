@@ -54,3 +54,14 @@ def get_adapters(source_ids: list[str] | None = None) -> list[SourceAdapter]:
             len(adapters),
         )
     return adapters
+
+
+def site_requires_indian_ip(site_key: str) -> bool:
+    """Return True if any registered adapter for `site_key` requires an Indian IP/relay."""
+    normalized = site_key.strip().lower()
+    if not normalized:
+        return False
+    return any(
+        cls.site_key.lower() == normalized and bool(cls.requires_indian_ip)
+        for cls in ADAPTER_REGISTRY.values()
+    )
