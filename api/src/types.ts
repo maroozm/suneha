@@ -68,6 +68,9 @@ export interface NoticeRow {
   pdf_page_count: number | null;
   pdf_is_scanned: number;
   notified_at: string | null;
+  removed_at?: string | null;
+  missing_checks?: number;
+  last_verified_at?: string | null;
   discovered_at: string;
   updated_at: string;
 }
@@ -96,11 +99,24 @@ export interface NoticeDto {
   highlights: string[];
   ai_summarized: boolean;
   ai_model: string | null;
+  pdf_sha256: string | null;
   pdf_size_bytes: number | null;
   pdf_page_count: number | null;
   pdf_is_scanned: boolean;
+  is_removed: boolean;
+  removed_at: string | null;
   discovered_at: string;
   updated_at: string;
+}
+
+export interface NoticeAuditResultItem {
+  id: string;
+  status: "alive" | "missing" | "error";
+}
+
+export interface NoticeAuditResultsPayload {
+  results: NoticeAuditResultItem[];
+  confirm_threshold?: number;
 }
 
 export interface UpsertNoticePayload {

@@ -737,24 +737,30 @@ fun SettingsScreen(
                 }
             }
 
-            // 4) Offline PDF Cache Card
+            // 4) Saved PDFs on Device Card
             item(key = "storage") {
                 val sizeMb = String.format(
                     Locale.US,
                     "%.2f MB",
                     uiState.cacheStats.totalBytes / (1024.0 * 1024.0),
                 )
-                SettingsCard(title = "Offline PDF Cache", icon = Icons.Rounded.DeleteOutline) {
+                SettingsCard(title = "Saved PDFs on Device", icon = Icons.Rounded.DeleteOutline) {
                     Text(
-                        text = "${uiState.cacheStats.pdfCount} cached PDF(s) • $sizeMb on device",
+                        text = "${uiState.cacheStats.pdfCount} saved PDF(s) • $sizeMb on device",
                         style = MaterialTheme.typography.bodyMedium,
                         color = colors.secondaryInk,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = "Auto-managed up to 120 MB; bookmarked notices are always kept.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.mutedInk,
                     )
                     Spacer(Modifier.height(10.dp))
                     OutlinedButton(
                         onClick = {
                             onClearCache()
-                            Toast.makeText(context, "Cleared cached PDFs", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(context, "Cleared saved PDFs", Toast.LENGTH_SHORT).show()
                         },
                         enabled = uiState.cacheStats.pdfCount > 0,
                         shape = CircleShape,
@@ -765,7 +771,7 @@ fun SettingsScreen(
                             disabledContentColor = colors.mutedInk,
                         ),
                     ) {
-                        Text("Clear Cached PDFs")
+                        Text("Clear Saved PDFs")
                     }
                 }
             }

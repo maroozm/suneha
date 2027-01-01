@@ -5,6 +5,7 @@ import `in`.suneha.app.data.model.NoticeDetailResponse
 import `in`.suneha.app.data.model.NoticesResponse
 import `in`.suneha.app.data.model.SourcesResponse
 import `in`.suneha.app.data.model.isRemoteAlphaUpdateNewer
+import `in`.suneha.app.data.network.hasPdfMagicHeader
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
@@ -136,5 +137,42 @@ class NoticeModelsSerializationTest {
         assertTrue(isRemoteAlphaUpdateNewer(remote, installedVersionCode = 130, installedCommitSha = "a0786e7"))
         // Lower versionCode -> never downgrade
         assertFalse(isRemoteAlphaUpdateNewer(remote, installedVersionCode = 131, installedCommitSha = "9999999"))
+    }
+
+    @Test
+    fun decodesRemovedNoticeFieldsAndValidatesPdfMagicHeader() {
+        val removedRaw = """
+            {
+              "item": {
+                "id": "gone-1",
+                "site_key": "jkpsc",
+                "source_id": "jkpsc_whatsnew",
+                "official_url": "https://jkpsc.nic.in/Pdf/Downloader1.ashx?nid=18061&type=n",
+                "cached_pdf_url": null,
+                "raw_title": "Withdrawn Notice",
+                "notification_title": "Withdrawn Notice",
+                "one_line_summary": "No longer available",
+                "pdf_sha256": null,
+                "is_removed": true,
+                "removed_at": "2027-01-01T21:15:00Z"
+              }
+            }
+        """.trimIndent()
+        val detail = json.decodeFromString<NoticeDetailResponse>(removedRaw)
+        assertTrue(detail.item.isRemoved)
+        assertEquals("2027-01-01T21:15:00Z", detail.item.removedAt)
+        assertNull(detail.item.cachedPdfUrl)
+        assertNull(detail.item.pdfSha256)
+
+        assertTrue(hasPdfMagicHeader("%PDF-1.7\n1 0 obj".toByteArray()))
+        assertTrue(hasPdfMagicHeader("  \r\n%PDF-1.4".toByteArray()))
+        assertTrue(
+            hasPdfMagicHeader(
+                byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte()) + "%PDF-1.5".toByteArray(),
+            ),
+        )
+        assertFalse(hasPdfMagicHeader("<html><body>404 Not Found</body></html>".toByteArray()))
+        assertFalse(hasPdfMagicHeader(ByteArray(0)))
+        assertFalse(hasPdfMagicHeader("%PDF".toByteArray()))
     }
 }

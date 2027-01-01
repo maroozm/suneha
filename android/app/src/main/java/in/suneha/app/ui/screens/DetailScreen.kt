@@ -45,6 +45,7 @@ import androidx.compose.material.icons.rounded.EventAvailable
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -178,10 +179,6 @@ fun DetailScreen(
                                     appendLine(notice.oneLineSummary)
                                     appendLine()
                                     append("Official ${notice.sourceTag} PDF: ${notice.officialUrl}")
-                                    notice.cachedPdfUrl?.takeIf { it.isNotBlank() }?.let { cachedUrl ->
-                                        appendLine()
-                                        append("Mirror PDF (fast backup): $cachedUrl")
-                                    }
                                 }
                                 val sendIntent = Intent(Intent.ACTION_SEND).apply {
                                     type = "text/plain"
@@ -322,7 +319,7 @@ fun DetailScreen(
             }
 
             item(key = "actions") {
-                val hasCachedPdfAvailable = isPdfCached || !notice.cachedPdfUrl.isNullOrBlank()
+                val hasServerCopy = !notice.cachedPdfUrl.isNullOrBlank()
                 val openOfficialLink: () -> Unit = {
                     runCatching {
                         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(notice.officialUrl)))
@@ -332,7 +329,86 @@ fun DetailScreen(
                 }
 
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (hasCachedPdfAvailable) {
+                    if (notice.isRemoved) {
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = colors.deadlineTint,
+                            border = BorderStroke(1.dp, colors.deadlineDot.copy(alpha = 0.35f)),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(14.dp),
+                                verticalAlignment = Alignment.Top,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.WarningAmber,
+                                    contentDescription = null,
+                                    tint = colors.deadlineDot,
+                                    modifier = Modifier
+                                        .padding(top = 1.dp)
+                                        .size(20.dp),
+                                )
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(
+                                        text = "Removed from official ${notice.sourceTag} portal",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = colors.ink,
+                                    )
+                                    Text(
+                                        text = "This PDF is no longer available on the official website. Cached copies have been cleared so outdated information is not shown.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = colors.secondaryInk,
+                                    )
+                                }
+                            }
+                        }
+
+                        OutlinedButton(
+                            onClick = openOfficialLink,
+                            shape = RoundedCornerShape(16.dp),
+                            border = BorderStroke(1.dp, colors.hairline),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = colors.elevated,
+                                contentColor = colors.ink,
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(46.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = "Verify on ${notice.sourceTag} Website",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                    } else {
+                        val primaryLabel = when {
+                            isPdfCached -> "Open Saved PDF"
+                            hasServerCopy -> "Read PDF"
+                            else -> "Open Official ${notice.sourceTag} PDF"
+                        }
+                        val loadingLabel = if (hasServerCopy) {
+                            "Loading PDF…"
+                        } else {
+                            "Fetching from ${notice.sourceTag}…"
+                        }
+                        val sourceCaption = when {
+                            isPdfCached ->
+                                "Saved on your phone · Check the official ${notice.sourceTag} website for any updates"
+                            hasServerCopy ->
+                                "Fast cached copy · Always verify against the official ${notice.sourceTag} website"
+                            else ->
+                                "Downloads directly from ${notice.sourceTag} into the built-in viewer and saves on your phone"
+                        }
+
                         Button(
                             onClick = onOpenCachedPdf,
                             enabled = !isPdfDownloading,
@@ -353,7 +429,7 @@ fun DetailScreen(
                                 )
                                 Spacer(Modifier.width(8.dp))
                                 Text(
-                                    text = "Downloading ${notice.sourceTag} PDF…",
+                                    text = loadingLabel,
                                     style = MaterialTheme.typography.labelLarge,
                                     fontWeight = FontWeight.SemiBold,
                                 )
@@ -365,16 +441,19 @@ fun DetailScreen(
                                 )
                                 Spacer(Modifier.width(8.dp))
                                 Text(
-                                    text = if (isPdfCached) {
-                                        "Open Official ${notice.sourceTag} PDF (Offline)"
-                                    } else {
-                                        "Open Official ${notice.sourceTag} PDF"
-                                    },
+                                    text = primaryLabel,
                                     style = MaterialTheme.typography.labelLarge,
                                     fontWeight = FontWeight.SemiBold,
                                 )
                             }
                         }
+
+                        Text(
+                            text = sourceCaption,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.secondaryInk,
+                            modifier = Modifier.padding(horizontal = 4.dp),
+                        )
 
                         OutlinedButton(
                             onClick = openOfficialLink,
@@ -395,41 +474,11 @@ fun DetailScreen(
                             )
                             Spacer(Modifier.width(8.dp))
                             Text(
-                                text = "Open ${notice.sourceTag} Portal Link",
+                                text = "Open on ${notice.sourceTag} Website",
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.SemiBold,
                             )
                         }
-                    } else {
-                        Button(
-                            onClick = openOfficialLink,
-                            shape = RoundedCornerShape(16.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = ctaBg,
-                                contentColor = ctaFg,
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = "Open Official ${notice.sourceTag} PDF",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                        }
-                        Text(
-                            text = "Archived notice — opens directly from the official ${notice.sourceTag} portal",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = colors.secondaryInk,
-                            modifier = Modifier.padding(horizontal = 4.dp),
-                        )
                     }
 
                     if (hasFutureDate) {
@@ -747,9 +796,6 @@ private fun buildCalendarIntent(
         appendLine(notice.oneLineSummary)
         appendLine()
         appendLine("Official ${notice.sourceTag} PDF: ${notice.officialUrl}")
-        notice.cachedPdfUrl?.takeIf { it.isNotBlank() }?.let { cachedUrl ->
-            appendLine("Mirror PDF (fast backup): $cachedUrl")
-        }
         append("Added from JKettilah (independent app — verify details in the official ${notice.sourceTag} PDF).")
     }
     return Intent(Intent.ACTION_INSERT).apply {

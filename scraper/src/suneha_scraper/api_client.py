@@ -17,6 +17,20 @@ class KnownNoticeState:
     pdf_last_modified: str | None
     notified_at: str | None
     ai_summarized: bool
+    removed_at: str | None = None
+
+
+@dataclass(frozen=True)
+class AuditNoticeItem:
+    id: str
+    site_key: str
+    source_id: str
+    official_url: str
+    issued_date: str | None
+    discovered_at: str | None
+    has_cached_pdf: bool
+    missing_checks: int
+    last_verified_at: str | None
 
 
 @dataclass(frozen=True)
@@ -54,11 +68,12 @@ class SunehaApiClient:
             known[row["id"]] = KnownNoticeState(
                 id=row["id"],
                 official_url=row["official_url"],
-                has_cached_pdf=bool(row.get("pdf_r2_key") or row.get("pdf_sha256")),
+                has_cached_pdf=bool(row.get("pdf_r2_key")),
                 pdf_sha256=row.get("pdf_sha256"),
                 pdf_last_modified=row.get("pdf_last_modified"),
                 notified_at=row.get("notified_at"),
                 ai_summarized=bool(row.get("ai_summarized")),
+                removed_at=row.get("removed_at"),
             )
         return SourceSyncState(
             source_id=src["id"],
@@ -133,10 +148,65 @@ class SunehaApiClient:
         resp = self._client.post("/internal/notices", json=payload)
         resp.raise_for_status()
 
-    def prune_cached_pdfs(self, on_or_before: str) -> dict[str, Any]:
+    def prune_cached_pdfs(
+        self,
+        on_or_before: str | None = None,
+        *,
+        retention_days: int | None = None,
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {}
+        if on_or_before:
+            payload["on_or_before"] = on_or_before
+        if retention_days is not None:
+            payload["retention_days"] = retention_days
         resp = self._client.post(
             "/internal/pdfs/prune",
-            json={"on_or_before": on_or_before},
+            json=payload,
+            timeout=httpx.Timeout(90.0, connect=15.0),
+        )
+        resp.raise_for_status()
+        return resp.json()
+
+    def get_recent_notices_for_audit(
+        self,
+        days: int = 15,
+        site: str | None = None,
+        limit: int = 500,
+    ) -> list[AuditNoticeItem]:
+        params: dict[str, Any] = {"days": days, "limit": limit}
+        if site:
+            params["site"] = site
+        resp = self._client.get("/internal/notices/recent-audit", params=params)
+        resp.raise_for_status()
+        data = resp.json()
+        items: list[AuditNoticeItem] = []
+        for row in data.get("items", []):
+            items.append(
+                AuditNoticeItem(
+                    id=row["id"],
+                    site_key=row["site_key"],
+                    source_id=row["source_id"],
+                    official_url=row["official_url"],
+                    issued_date=row.get("issued_date"),
+                    discovered_at=row.get("discovered_at"),
+                    has_cached_pdf=bool(row.get("pdf_r2_key")),
+                    missing_checks=int(row.get("missing_checks") or 0),
+                    last_verified_at=row.get("last_verified_at"),
+                )
+            )
+        return items
+
+    def submit_audit_results(
+        self,
+        results: list[dict[str, str]],
+        confirm_threshold: int = 2,
+    ) -> dict[str, Any]:
+        resp = self._client.post(
+            "/internal/notices/audit-results",
+            json={
+                "results": results,
+                "confirm_threshold": confirm_threshold,
+            },
             timeout=httpx.Timeout(90.0, connect=15.0),
         )
         resp.raise_for_status()

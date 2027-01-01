@@ -35,9 +35,9 @@ on:
         type: string
         default: ""
       cache_pdfs_after:
-        description: "Only cache PDFs in R2 for notices strictly after YYYY-MM-DD (or 'none')"
+        description: "Optional YYYY-MM-DD override (leave empty for rolling 14-day R2 retention, or 'none')"
         type: string
-        default: "2026-12-29"
+        default: ""
       prune_pdfs_through:
         description: "Optional YYYY-MM-DD: remove R2 PDFs on or before this date while keeping metadata"
         type: string
@@ -96,6 +96,7 @@ jobs:
           INDIA_HTTP_PROXY: ${{ secrets.INDIA_HTTP_PROXY }}
           MIN_NOTICE_DATE: "2025-12-01"
           PDF_CACHE_AFTER_DATE: "2026-12-29"
+          PDF_RETENTION_DAYS: "14"
         run: |
           if [ -z "$SUNEHA_API_URL" ] || [ -z "$SUNEHA_INGEST_KEY" ]; then
             echo "SUNEHA_API_URL / SUNEHA_INGEST_KEY secrets are not set yet. Run with dry_run=true to test scraping first."

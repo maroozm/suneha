@@ -49,9 +49,12 @@ data class NoticeItem(
     val highlights: List<String> = emptyList(),
     @SerialName("ai_summarized") val aiSummarized: Boolean = false,
     @SerialName("ai_model") val aiModel: String? = null,
+    @SerialName("pdf_sha256") val pdfSha256: String? = null,
     @SerialName("pdf_size_bytes") val pdfSizeBytes: Long? = null,
     @SerialName("pdf_page_count") val pdfPageCount: Int? = null,
     @SerialName("pdf_is_scanned") val pdfIsScanned: Boolean = false,
+    @SerialName("is_removed") val isRemoved: Boolean = false,
+    @SerialName("removed_at") val removedAt: String? = null,
     @SerialName("discovered_at") val discoveredAt: String = "",
     @SerialName("updated_at") val updatedAt: String = "",
 ) {

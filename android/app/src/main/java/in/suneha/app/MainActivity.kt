@@ -1,6 +1,7 @@
 package `in`.suneha.app
 
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -22,12 +23,14 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -151,6 +154,7 @@ private fun SunehaAppShell(
     var activePdfTitle by rememberSaveable { mutableStateOf<String?>(null) }
     var activePdfPath by rememberSaveable { mutableStateOf<String?>(null) }
     var activePdfIsScanned by rememberSaveable { mutableStateOf(false) }
+    var pdfFallbackPrompt by remember { mutableStateOf<Pair<NoticeItem, String>?>(null) }
     // Hoist above early returns so scroll state survives DetailScreen, tab switches, rotation, and process death.
     val homeListState = rememberLazyListState()
 
@@ -203,11 +207,55 @@ private fun SunehaAppShell(
         vm.downloadAndOpenPdf(
             notice = notice,
             onReady = { file ->
+                pdfFallbackPrompt = null
                 activePdfTitle = notice.displayTitle
                 activePdfPath = file.absolutePath
                 activePdfIsScanned = notice.pdfIsScanned
             },
-            onError = { msg -> Toast.makeText(context, msg, Toast.LENGTH_LONG).show() },
+            onError = { msg ->
+                pdfFallbackPrompt = notice to msg
+            },
+        )
+    }
+
+    pdfFallbackPrompt?.let { (failedNotice, errorMsg) ->
+        AlertDialog(
+            onDismissRequest = { pdfFallbackPrompt = null },
+            title = {
+                Text(
+                    text = if (failedNotice.isRemoved) {
+                        "Notice removed from portal"
+                    } else {
+                        "Couldn't open PDF in app"
+                    },
+                )
+            },
+            text = {
+                Text(
+                    text = "$errorMsg\n\nYou can still open the official ${failedNotice.sourceTag} link in your browser to check directly.",
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        pdfFallbackPrompt = null
+                        runCatching {
+                            context.startActivity(
+                                Intent(Intent.ACTION_VIEW, Uri.parse(failedNotice.officialUrl)),
+                            )
+                        }.onFailure {
+                            Toast.makeText(context, "Could not open browser", Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                ) {
+                    Text("Open in Browser")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pdfFallbackPrompt = null }) {
+                    Text("Close")
+                }
+            },
         )
     }
 
@@ -237,6 +285,7 @@ private fun SunehaAppShell(
     val openFullDetailAction: (NoticeItem) -> Unit = { notice ->
         vm.markNoticeRead(notice.id)
         activeNoticeId = notice.id
+        vm.refreshNoticeDetailQuietly(notice.id)
     }
 
     val tagClickAction: (String) -> Unit = { tag ->
@@ -532,7 +581,7 @@ private fun SunehaAppShell(
                 onReplayIntro = { isIntroPreviewOpen = true },
                 onClearCache = {
                     vm.clearPdfCache()
-                    vm.showFloatingToast("Cleared cached PDFs")
+                    vm.showFloatingToast("Cleared saved PDFs")
                 },
                 onCheckAlphaUpdate = { vm.checkForAlphaUpdate(manual = true) },
                 onDownloadAlphaUpdate = vm::downloadAlphaUpdate,

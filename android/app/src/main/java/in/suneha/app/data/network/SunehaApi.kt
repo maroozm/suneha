@@ -10,14 +10,51 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import okhttp3.CacheControl
+import okhttp3.Dns
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
 import java.io.IOException
+import java.net.Inet4Address
+import java.net.InetAddress
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.coroutineContext
+
+data class DownloadedPdf(
+    val file: File,
+    val sha256: String,
+)
+
+class PdfDownloadException(
+    message: String,
+    val httpCode: Int? = null,
+    val canFallbackToBrowser: Boolean = true,
+    cause: Throwable? = null,
+) : IOException(message, cause)
+
+internal fun hasPdfMagicHeader(bytes: ByteArray, length: Int = bytes.size): Boolean {
+    val limit = minOf(length, bytes.size)
+    var i = 0
+    // Skip UTF-8 BOM if present
+    if (limit >= 3 &&
+        bytes[0] == 0xEF.toByte() &&
+        bytes[1] == 0xBB.toByte() &&
+        bytes[2] == 0xBF.toByte()
+    ) {
+        i = 3
+    }
+    while (i < limit && (bytes[i] == 0x20.toByte() || bytes[i] == 0x09.toByte() || bytes[i] == 0x0D.toByte() || bytes[i] == 0x0A.toByte())) {
+        i++
+    }
+    if (i + 5 > limit) return false
+    return bytes[i] == '%'.code.toByte() &&
+        bytes[i + 1] == 'P'.code.toByte() &&
+        bytes[i + 2] == 'D'.code.toByte() &&
+        bytes[i + 3] == 'F'.code.toByte() &&
+        bytes[i + 4] == '-'.code.toByte()
+}
 
 class SunehaApi(
     private val baseUrl: String = BuildConfig.API_BASE_URL,
@@ -30,6 +67,27 @@ class SunehaApi(
     private val client = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
+        .build()
+
+    // Prefer IPv4 for .nic.in portals because some publish broken IPv6 AAAA records
+    // that stall on dual-stack mobile networks, while still keeping IPv6 as fallback.
+    private val nicIpv4FirstDns = object : Dns {
+        override fun lookup(hostname: String): List<InetAddress> {
+            val addresses = Dns.SYSTEM.lookup(hostname)
+            return if (hostname.endsWith(".nic.in", ignoreCase = true)) {
+                addresses.sortedBy { if (it is Inet4Address) 0 else 1 }
+            } else {
+                addresses
+            }
+        }
+    }
+
+    private val pdfClient = client.newBuilder()
+        .dns(nicIpv4FirstDns)
+        .connectTimeout(20, TimeUnit.SECONDS)
+        .readTimeout(45, TimeUnit.SECONDS)
+        .followRedirects(true)
+        .followSslRedirects(true)
         .build()
 
     suspend fun fetchNotices(
@@ -75,25 +133,108 @@ class SunehaApi(
         }
     }
 
-    suspend fun downloadPdf(pdfUrl: String, destination: File): File = withContext(Dispatchers.IO) {
+    suspend fun downloadPdf(
+        pdfUrl: String,
+        destination: File,
+        maxBytes: Long = MAX_PDF_BYTES,
+    ): DownloadedPdf = withContext(Dispatchers.IO) {
         destination.parentFile?.mkdirs()
         val tempFile = File(destination.parentFile, "${destination.name}.part")
-        val req = Request.Builder().url(pdfUrl).get().build()
-        client.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) throw IOException("PDF download failed (${resp.code})")
-            val body = resp.body ?: throw IOException("Empty PDF response")
-            body.byteStream().use { input ->
-                tempFile.outputStream().use { output ->
-                    input.copyTo(output)
+        if (tempFile.exists()) tempFile.delete()
+
+        val req = Request.Builder()
+            .url(pdfUrl)
+            .header("Accept", "application/pdf,application/octet-stream;q=0.9,*/*;q=0.8")
+            .header("User-Agent", PDF_USER_AGENT)
+            .get()
+            .build()
+
+        try {
+            val digest = MessageDigest.getInstance("SHA-256")
+            val headerBytes = ByteArray(64)
+            var headerRead = 0
+            var downloaded = 0L
+
+            pdfClient.newCall(req).execute().use { resp ->
+                if (resp.code == 404 || resp.code == 410) {
+                    throw PdfDownloadException(
+                        message = "PDF was not found on the server (HTTP ${resp.code}). It may have been removed or moved.",
+                        httpCode = resp.code,
+                    )
+                }
+                if (!resp.isSuccessful) {
+                    throw PdfDownloadException(
+                        message = "PDF download failed (HTTP ${resp.code})",
+                        httpCode = resp.code,
+                    )
+                }
+                val contentType = resp.header("Content-Type").orEmpty().lowercase()
+                if (contentType.contains("text/html")) {
+                    throw PdfDownloadException(
+                        message = "Portal returned a web page instead of a PDF. Try opening it in your browser.",
+                        httpCode = resp.code,
+                    )
+                }
+                val contentLength = resp.body?.contentLength() ?: -1L
+                if (contentLength > maxBytes) {
+                    throw PdfDownloadException(
+                        message = "PDF is too large to open in-app (${contentLength / (1024 * 1024)} MB). Open it in your browser instead.",
+                        httpCode = resp.code,
+                    )
+                }
+                val body = resp.body ?: throw PdfDownloadException("Empty PDF response")
+                body.byteStream().use { input ->
+                    tempFile.outputStream().use { output ->
+                        val buffer = ByteArray(32 * 1024)
+                        while (true) {
+                            coroutineContext.ensureActive()
+                            val read = input.read(buffer)
+                            if (read <= 0) break
+                            downloaded += read
+                            if (downloaded > maxBytes) {
+                                throw PdfDownloadException(
+                                    message = "PDF exceeds in-app size limit (${maxBytes / (1024 * 1024)} MB). Open it in your browser instead.",
+                                )
+                            }
+                            if (headerRead < headerBytes.size) {
+                                val toCopy = minOf(headerBytes.size - headerRead, read)
+                                System.arraycopy(buffer, 0, headerBytes, headerRead, toCopy)
+                                headerRead += toCopy
+                            }
+                            output.write(buffer, 0, read)
+                            digest.update(buffer, 0, read)
+                        }
+                        output.flush()
+                    }
                 }
             }
+
+            if (downloaded < 100L || !hasPdfMagicHeader(headerBytes, headerRead)) {
+                throw PdfDownloadException(
+                    message = "The portal did not return a valid PDF file. It may be temporarily unavailable or removed.",
+                )
+            }
+
+            if (destination.exists()) destination.delete()
+            if (!tempFile.renameTo(destination)) {
+                tempFile.copyTo(destination, overwrite = true)
+                tempFile.delete()
+            }
+            val sha256 = digest.digest().joinToString("") { "%02x".format(it) }
+            DownloadedPdf(file = destination, sha256 = sha256)
+        } catch (e: PdfDownloadException) {
+            runCatching { tempFile.delete() }
+            throw e
+        } catch (t: Throwable) {
+            runCatching { tempFile.delete() }
+            if (t is IOException) {
+                throw PdfDownloadException(
+                    message = t.message ?: "Could not reach the portal to download PDF",
+                    cause = t,
+                )
+            }
+            throw t
         }
-        if (destination.exists()) destination.delete()
-        if (!tempFile.renameTo(destination)) {
-            tempFile.copyTo(destination, overwrite = true)
-            tempFile.delete()
-        }
-        destination
     }
 
     suspend fun fetchAppUpdate(): AppUpdateInfo = withContext(Dispatchers.IO) {
@@ -199,5 +340,11 @@ class SunehaApi(
             runCatching { tempFile.delete() }
             throw t
         }
+    }
+
+    companion object {
+        const val MAX_PDF_BYTES = 50L * 1024L * 1024L
+        private const val PDF_USER_AGENT =
+            "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) JKettilah/0.1"
     }
 }

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import api, {
+  PDF_CACHE_CONTROL,
   PUBLIC_CACHE_CONTROL,
   checkInternalAuth,
   computeWeakEtag,
@@ -152,12 +153,24 @@ describe("api helpers", () => {
   it("toNoticeDto maps rows and derives cached_pdf_url only when R2 key exists", () => {
     const withPdf = toNoticeDto(sampleNoticeRow, "https://api.example.com");
     assert.equal(withPdf.cached_pdf_url, "https://api.example.com/v1/notices/notice-1/pdf");
+    assert.equal(withPdf.pdf_sha256, "abc123");
+    assert.equal(withPdf.is_removed, false);
+    assert.equal(withPdf.removed_at, null);
     assert.equal(withPdf.ai_summarized, true);
     assert.equal(withPdf.pdf_is_scanned, false);
     assert.deepEqual(withPdf.departments, ["Home Department"]);
 
     const withoutPdf = toNoticeDto({ ...sampleNoticeRow, pdf_r2_key: null }, "https://api.example.com");
     assert.equal(withoutPdf.cached_pdf_url, null);
+
+    const removed = toNoticeDto(
+      { ...sampleNoticeRow, removed_at: "2027-01-01T12:00:00Z" },
+      "https://api.example.com"
+    );
+    assert.equal(removed.is_removed, true);
+    assert.equal(removed.removed_at, "2027-01-01T12:00:00Z");
+    assert.equal(removed.cached_pdf_url, null);
+    assert.equal(removed.pdf_sha256, null);
   });
 
   it("computeWeakEtag and etagMatches support weak comparison and lists", async () => {
@@ -918,5 +931,244 @@ describe("alpha in-app APK updater routes", () => {
     assert.equal(downloadResp.headers.get("X-APK-SHA256"), sha256);
     const downloaded = new Uint8Array(await downloadResp.arrayBuffer());
     assert.deepEqual(downloaded, apkBytes);
+  });
+});
+
+describe("PDF lifecycle guards, revalidation cache headers, and 24h liveness audit", () => {
+  it("GET /v1/notices/:id/pdf uses revalidatable Cache-Control and blocks removed notices", async () => {
+    const noticeRows = new Map([
+      [
+        "live-1",
+        {
+          id: "live-1",
+          pdf_r2_key: "jkssb/2027/live-1.pdf",
+          pdf_sha256: "deadbeef",
+          official_url: "https://jkssb.nic.in/Pdf/live-1.pdf",
+          removed_at: null,
+        },
+      ],
+      [
+        "removed-1",
+        {
+          id: "removed-1",
+          pdf_r2_key: "jkssb/2027/removed-1.pdf",
+          pdf_sha256: "cafebabe",
+          official_url: "https://jkssb.nic.in/Pdf/removed-1.pdf",
+          removed_at: "2027-01-01T10:00:00Z",
+        },
+      ],
+    ]);
+    const db = createFakeDb({
+      first: async (_sql, params) => noticeRows.get(params[0]) ?? null,
+    });
+    const env = makeEnv(db);
+    await env.PDFS.put("jkssb/2027/live-1.pdf", new TextEncoder().encode("%PDF-1.7 live"));
+    await env.PDFS.put("jkssb/2027/removed-1.pdf", new TextEncoder().encode("%PDF-1.7 gone"));
+
+    const liveResp = await worker.fetch(
+      new Request("https://api.example.com/v1/notices/live-1/pdf"),
+      env
+    );
+    assert.equal(liveResp.status, 200);
+    assert.equal(liveResp.headers.get("Cache-Control"), PDF_CACHE_CONTROL);
+    assert.ok(!liveResp.headers.get("Cache-Control")?.includes("immutable"));
+    assert.equal(liveResp.headers.get("ETag"), '"deadbeef"');
+
+    const removedResp = await worker.fetch(
+      new Request("https://api.example.com/v1/notices/removed-1/pdf"),
+      env
+    );
+    assert.equal(removedResp.status, 404);
+  });
+
+  it("GET /internal/notices/recent-audit scopes active notices to the requested window", async () => {
+    const db = createFakeDb({
+      all: async () => ({
+        results: [
+          {
+            id: "recent-1",
+            site_key: "jkssb",
+            source_id: "jkssb_whatsnew",
+            official_url: "https://jkssb.nic.in/Pdf/recent-1.pdf",
+            issued_date: "2027-01-01",
+            discovered_at: "2027-01-01T08:00:00Z",
+            pdf_r2_key: "jkssb/2027/recent-1.pdf",
+            missing_checks: 0,
+            last_verified_at: null,
+          },
+        ],
+      }),
+    });
+    const env = makeEnv(db);
+
+    const resp = await worker.fetch(
+      new Request("https://api.example.com/internal/notices/recent-audit?days=15&site=JKSSB", {
+        headers: { Authorization: "Bearer secret-key" },
+      }),
+      env
+    );
+    assert.equal(resp.status, 200);
+    const body = await resp.json();
+    assert.equal(body.days, 15);
+    assert.equal(body.count, 1);
+
+    const auditQuery = db.queries.find((q) => q.op === "all");
+    assert.ok(auditQuery);
+    assert.match(auditQuery.sql, /removed_at IS NULL/);
+    assert.match(auditQuery.sql, /site_key = \?/);
+    assert.equal(auditQuery.params[1], "jkssb");
+  });
+
+  it("POST /internal/notices/audit-results drops R2 on strike 1 and marks removed on strike 2", async () => {
+    const rows = new Map([
+      [
+        "n-miss",
+        {
+          id: "n-miss",
+          pdf_r2_key: "jkssb/2027/n-miss.pdf",
+          missing_checks: 0,
+          removed_at: null,
+        },
+      ],
+      [
+        "n-alive",
+        {
+          id: "n-alive",
+          pdf_r2_key: "jkssb/2027/n-alive.pdf",
+          missing_checks: 1,
+          removed_at: null,
+        },
+      ],
+    ]);
+
+    const db = createFakeDb({
+      first: async (_sql, params) => {
+        const r = rows.get(params[0]);
+        return r ? { ...r } : null;
+      },
+      run: async (sql, params) => {
+        if (sql.includes("SET missing_checks = 0")) {
+          const r = rows.get(params[1]);
+          if (r && !r.removed_at) {
+            r.missing_checks = 0;
+            return { success: true, meta: { changes: 1 } };
+          }
+          return { success: true, meta: { changes: 0 } };
+        }
+        if (sql.includes("SET removed_at = ?")) {
+          const [removedAt, nextMissing, , , id] = params;
+          const r = rows.get(id);
+          if (r) {
+            r.removed_at = removedAt;
+            r.pdf_r2_key = null;
+            r.missing_checks = nextMissing;
+          }
+          return { success: true, meta: { changes: 1 } };
+        }
+        if (sql.includes("SET pdf_r2_key = NULL") && sql.includes("missing_checks = ?")) {
+          const [nextMissing, , , id] = params;
+          const r = rows.get(id);
+          if (r) {
+            r.pdf_r2_key = null;
+            r.missing_checks = nextMissing;
+          }
+          return { success: true, meta: { changes: 1 } };
+        }
+        return { success: true, meta: { changes: 1 } };
+      },
+    });
+    const env = makeEnv(db);
+    await env.PDFS.put("jkssb/2027/n-miss.pdf", new TextEncoder().encode("%PDF-1.7"));
+    await env.PDFS.put("jkssb/2027/n-alive.pdf", new TextEncoder().encode("%PDF-1.7"));
+
+    // Day 1: strike 1 on n-miss (R2 deleted immediately, still visible), alive resets n-alive, error ignored
+    const day1Resp = await worker.fetch(
+      new Request("https://api.example.com/internal/notices/audit-results", {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer secret-key",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          confirm_threshold: 2,
+          results: [
+            { id: "n-miss", status: "missing" },
+            { id: "n-alive", status: "alive" },
+            { id: "n-timeout", status: "error" },
+          ],
+        }),
+      }),
+      env
+    );
+    assert.equal(day1Resp.status, 200);
+    const day1 = await day1Resp.json();
+    assert.equal(day1.alive, 1);
+    assert.equal(day1.missing_pending, 1);
+    assert.equal(day1.confirmed_removed, 0);
+    assert.equal(day1.r2_deleted, 1);
+    assert.equal(day1.errors, 1);
+    assert.equal(await env.PDFS.head("jkssb/2027/n-miss.pdf"), null);
+    assert.ok(await env.PDFS.head("jkssb/2027/n-alive.pdf"));
+    assert.equal(rows.get("n-miss").removed_at, null);
+    assert.equal(rows.get("n-miss").missing_checks, 1);
+    assert.equal(rows.get("n-alive").missing_checks, 0);
+
+    // Day 2: strike 2 on n-miss confirms removal
+    const day2Resp = await worker.fetch(
+      new Request("https://api.example.com/internal/notices/audit-results", {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer secret-key",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          confirm_threshold: 2,
+          results: [{ id: "n-miss", status: "missing" }],
+        }),
+      }),
+      env
+    );
+    assert.equal(day2Resp.status, 200);
+    const day2 = await day2Resp.json();
+    assert.equal(day2.confirmed_removed, 1);
+    assert.ok(rows.get("n-miss").removed_at);
+    assert.equal(rows.get("n-miss").missing_checks, 2);
+  });
+
+  it("POST /internal/pdfs/prune supports retention_days and preserves PDF metadata columns", async () => {
+    const db = createFakeDb({
+      all: async () => ({
+        results: [{ id: "old-1", pdf_r2_key: "jkssb/2026/old-1.pdf" }],
+      }),
+    });
+    const env = makeEnv(db);
+    await env.PDFS.put("jkssb/2026/old-1.pdf", new TextEncoder().encode("%PDF-1.7"));
+
+    const resp = await worker.fetch(
+      new Request("https://api.example.com/internal/pdfs/prune", {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer secret-key",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ retention_days: 14 }),
+      }),
+      env
+    );
+    assert.equal(resp.status, 200);
+    const body = await resp.json();
+    assert.equal(body.ok, true);
+    assert.equal(body.pruned, 1);
+    assert.match(body.on_or_before, /^\d{4}-\d{2}-\d{2}$/);
+    assert.equal(await env.PDFS.head("jkssb/2026/old-1.pdf"), null);
+
+    const updateQuery = db.queries.find(
+      (q) => q.op === "run" && q.sql.includes("UPDATE notices")
+    );
+    assert.ok(updateQuery);
+    assert.match(updateQuery.sql, /pdf_r2_key = NULL/);
+    assert.ok(!updateQuery.sql.includes("pdf_size_bytes = NULL"));
+    assert.ok(!updateQuery.sql.includes("pdf_page_count = NULL"));
+    assert.ok(!updateQuery.sql.includes("pdf_sha256 = NULL"));
   });
 });

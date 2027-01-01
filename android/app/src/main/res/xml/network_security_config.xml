@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+    <!-- Preserve strict TLS verification while trusting the official ISRG Root X1 -> Root YR
+         cross-sign intermediate needed for .nic.in portals serving Let's Encrypt short chains. -->
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="true">nic.in</domain>
+        <trust-anchors>
+            <certificates src="system" />
+            <certificates src="@raw/root_yr_by_x1" />
+        </trust-anchors>
+    </domain-config>
+</network-security-config>

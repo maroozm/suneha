@@ -6,6 +6,7 @@ import ssl
 import time
 from dataclasses import dataclass
 from importlib import resources
+from typing import Literal
 from urllib.parse import quote, urljoin, urlsplit, urlunsplit
 
 import certifi
@@ -243,6 +244,97 @@ def head_pdf_metadata(client: httpx.Client, url: str) -> tuple[str | None, int |
     except httpx.HTTPError:
         pass
     return None, None
+
+
+LivenessStatus = Literal["alive", "missing", "error"]
+
+
+def _probe_pdf_once(client: httpx.Client, url: str, site_key: str) -> LivenessStatus:
+    """Perform a single lightweight liveness check for an official notice PDF URL."""
+    is_jkpsc_downloader = (
+        site_key.strip().lower() == "jkpsc" or "downloader1.ashx" in url.lower()
+    )
+    try:
+        resp = client.head(url)
+        status = resp.status_code
+
+        if status in (404, 410):
+            return "missing"
+
+        if status in (405, 501):
+            # Fallback for servers that reject HEAD: read only the first 16 bytes.
+            with client.stream("GET", url, headers={"Range": "bytes=0-15"}) as get_resp:
+                get_status = get_resp.status_code
+                if get_status in (404, 410):
+                    return "missing"
+                if get_status not in (200, 206):
+                    return "error"
+                ct = (get_resp.headers.get("Content-Type") or "").lower()
+                cd = (get_resp.headers.get("Content-Disposition") or "").lower()
+                cl = _parse_content_length(get_resp.headers.get("Content-Length"))
+                if is_jkpsc_downloader and cl == 0 and "filename" not in cd:
+                    return "missing"
+                if "text/html" in ct:
+                    return "error"
+                sample = b""
+                for chunk in get_resp.iter_bytes(chunk_size=64):
+                    sample += chunk
+                    if len(sample) >= 16:
+                        break
+                if sample.lstrip()[:5].startswith(b"%PDF-"):
+                    return "alive"
+                if is_jkpsc_downloader and len(sample) == 0 and "filename" not in cd:
+                    return "missing"
+                return "error"
+
+        if status != 200:
+            return "error"
+
+        ct = (resp.headers.get("Content-Type") or "").lower()
+        cd = (resp.headers.get("Content-Disposition") or "").lower()
+        cl = _parse_content_length(resp.headers.get("Content-Length"))
+
+        # JKPSC Downloader1.ashx returns HTTP 200 with Content-Length: 0 and no filename
+        # when an nid does not exist or has been removed.
+        if is_jkpsc_downloader:
+            if cl == 0 and "filename" not in cd:
+                return "missing"
+            if "text/html" in ct:
+                return "error"
+            if (cl is not None and cl > 0) or "filename" in cd or "pdf" in ct:
+                return "alive"
+            return "error"
+
+        # Standard static PDF hosting (e.g., JKSSB)
+        if "text/html" in ct:
+            return "error"
+        if cl == 0:
+            return "error"
+        return "alive"
+    except (httpx.HTTPError, httpx.TimeoutException):
+        return "error"
+
+
+def probe_pdf_liveness(
+    client: httpx.Client,
+    url: str,
+    site_key: str = "",
+    *,
+    confirm_delay_seconds: float = 2.0,
+) -> LivenessStatus:
+    """Check whether an official notice PDF is still live, definitively missing, or inconclusive.
+
+    Transient server/network errors (5xx, 403, timeouts, HTML maintenance pages) always return
+    `'error'` so temporary portal outages never delete valid notices. A `'missing'` verdict is
+    immediately double-checked once to rule out a fleeting load-balancer blip.
+    """
+    first = _probe_pdf_once(client, url, site_key)
+    if first != "missing":
+        return first
+    if confirm_delay_seconds > 0:
+        time.sleep(confirm_delay_seconds)
+    second = _probe_pdf_once(client, url, site_key)
+    return "missing" if second == "missing" else second
 
 
 def download_pdf(
