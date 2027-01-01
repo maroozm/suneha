@@ -61,12 +61,18 @@ class SunehaMessagingService : FirebaseMessagingService() {
                 store.recordKnownSites(listOf(siteKey))
             }
             val prefs = store.preferences.first()
-            if (!prefs.notificationsEnabled) {
-                Log.d(TAG, "Ignoring push for notice_id=$noticeId because alerts are disabled")
+            if (siteKey.isNotEmpty() && !prefs.isSiteSubscribed(siteKey)) {
+                Log.d(TAG, "Ignoring push for notice_id=$noticeId because portal '$siteKey' is unsubscribed")
                 return@launch
             }
-            if (siteKey.isNotEmpty() && siteKey in prefs.mutedAlertSites) {
-                Log.d(TAG, "Ignoring push for notice_id=$noticeId because portal '$siteKey' is muted")
+
+            if (noticeId.isNotEmpty()) {
+                store.recordInboxArrivals(setOf(noticeId))
+                store.markSeenNoticeIds(setOf(noticeId))
+            }
+
+            if (!prefs.notificationsEnabled) {
+                Log.d(TAG, "Skipping OS tray alert for notice_id=$noticeId because push alerts are disabled")
                 return@launch
             }
 
@@ -80,10 +86,6 @@ class SunehaMessagingService : FirebaseMessagingService() {
                 groupKey = groupKey,
                 siteKey = siteKey,
             )
-
-            if (noticeId.isNotEmpty()) {
-                store.markSeenNoticeIds(setOf(noticeId))
-            }
         }
     }
 

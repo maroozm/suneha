@@ -283,4 +283,58 @@ object NotificationHelper {
         manager.notify(reminderKey.hashCode(), notification)
         return true
     }
+
+    fun cancelNoticeNotification(context: Context, noticeId: String) {
+        val cleanId = noticeId.trim()
+        if (cleanId.isEmpty()) return
+
+        val compatManager = NotificationManagerCompat.from(context)
+        val sysManager = context.getSystemService(NotificationManager::class.java)
+        val affectedGroups = sysManager?.activeNotifications
+            ?.filter { sbn -> sbn.tag == cleanId }
+            ?.mapNotNull { sbn -> sbn.notification.group }
+            ?.toSet()
+            .orEmpty()
+
+        compatManager.cancel(cleanId, 0)
+
+        if (sysManager != null && affectedGroups.isNotEmpty()) {
+            val remaining = sysManager.activeNotifications
+            affectedGroups.forEach { groupKey ->
+                val remainingChildren = remaining.count { sbn ->
+                    sbn.tag != cleanId &&
+                        sbn.notification.group == groupKey &&
+                        (sbn.notification.flags and Notification.FLAG_GROUP_SUMMARY) == 0
+                }
+                if (remainingChildren == 0 && groupKey.startsWith(PORTAL_GROUP_PREFIX)) {
+                    compatManager.cancel(portalSummaryId(groupKey))
+                }
+            }
+        }
+    }
+
+    fun cancelPortalNotifications(context: Context, siteKey: String) {
+        val cleanSite = siteKey.trim().lowercase(Locale.ROOT)
+        if (cleanSite.isEmpty()) return
+
+        val groupKey = portalGroupKey(cleanSite)
+        val compatManager = NotificationManagerCompat.from(context)
+        compatManager.cancel(portalSummaryId(groupKey))
+
+        val sysManager = context.getSystemService(NotificationManager::class.java) ?: return
+        sysManager.activeNotifications
+            .filter { sbn -> sbn.notification.group == groupKey }
+            .forEach { sbn -> compatManager.cancel(sbn.tag, sbn.id) }
+    }
+
+    fun cancelAllNoticeNotifications(context: Context) {
+        val compatManager = NotificationManagerCompat.from(context)
+        val sysManager = context.getSystemService(NotificationManager::class.java) ?: return
+        sysManager.activeNotifications
+            .filter { sbn ->
+                val group = sbn.notification.group.orEmpty()
+                group.startsWith(PORTAL_GROUP_PREFIX) || group == DEFAULT_GROUP_KEY
+            }
+            .forEach { sbn -> compatManager.cancel(sbn.tag, sbn.id) }
+    }
 }

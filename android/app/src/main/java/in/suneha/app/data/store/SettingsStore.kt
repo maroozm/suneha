@@ -1,13 +1,20 @@
 package `in`.suneha.app.data.store
 
 import android.content.Context
+import androidx.datastore.preferences.core.MutablePreferences
+import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import `in`.suneha.app.data.model.NoticeItem
 import `in`.suneha.app.notifications.FcmTopicManager
+import `in`.suneha.app.ui.isNoticeUnreadInInbox
+import `in`.suneha.app.ui.isWebsiteSubscribed
+import `in`.suneha.app.ui.maxDiscoveredAtEpochMillis
+import `in`.suneha.app.ui.unreadInboxNotices
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.Serializable
@@ -54,10 +61,22 @@ data class UserPreferences(
     val lastSeenNoticeIds: Set<String> = emptySet(),
     val readNoticeIds: Set<String> = emptySet(),
     val hasSeededReadIds: Boolean = false,
+    val inboxBaselineEpochMillis: Long = 0L,
+    val hasSeededInboxFromServer: Boolean = false,
+    val pendingInboxIds: Set<String> = emptySet(),
     val reminderTargets: Map<String, ReminderTarget> = emptyMap(),
     val firedReminderKeys: Set<String> = emptySet(),
 ) {
     val remindedIds: Set<String> get() = reminderTargets.keys
+
+    fun isSiteSubscribed(siteKey: String?): Boolean =
+        isWebsiteSubscribed(siteKey, mutedAlertSites)
+
+    fun isNoticeUnread(notice: NoticeItem): Boolean =
+        isNoticeUnreadInInbox(notice, this)
+
+    fun unreadNotices(notices: List<NoticeItem>): List<NoticeItem> =
+        unreadInboxNotices(notices, this)
 
     companion object {
         val DEFAULT_KNOWN_SITES = setOf("jkssb", "jkpsc")
@@ -85,7 +104,11 @@ class SettingsStore(private val context: Context) {
         val KNOWN_ALERT_SITES = stringSetPreferencesKey("known_alert_sites")
         val SEEN_NOTICE_IDS = stringSetPreferencesKey("seen_notice_ids")
         val READ_NOTICE_IDS = stringSetPreferencesKey("read_notice_ids")
+        val READ_NOTICE_IDS_ORDERED_JSON = stringPreferencesKey("read_notice_ids_ordered_json")
         val HAS_SEEDED_READ_IDS = booleanPreferencesKey("has_seeded_read_ids")
+        val INBOX_BASELINE_EPOCH_MS = longPreferencesKey("inbox_baseline_epoch_ms")
+        val HAS_SEEDED_INBOX_FROM_SERVER = booleanPreferencesKey("has_seeded_inbox_from_server")
+        val PENDING_INBOX_IDS = stringSetPreferencesKey("pending_inbox_ids")
         val REMINDER_TARGETS_JSON = stringPreferencesKey("reminder_targets_json")
         val FIRED_REMINDER_KEYS = stringSetPreferencesKey("fired_reminder_keys")
     }
@@ -97,10 +120,44 @@ class SettingsStore(private val context: Context) {
         }.getOrDefault(emptyMap())
     }
 
+    private fun decodeOrderedReadIds(prefs: Preferences): List<String> {
+        val raw = prefs[Keys.READ_NOTICE_IDS_ORDERED_JSON]
+        if (!raw.isNullOrBlank()) {
+            val decoded = runCatching { json.decodeFromString<List<String>>(raw) }.getOrNull()
+            if (decoded != null) {
+                return decoded.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+            }
+        }
+        return (prefs[Keys.READ_NOTICE_IDS] ?: emptySet())
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+    }
+
+    private fun writeOrderedReadIds(
+        prefs: MutablePreferences,
+        newestFirstIds: Iterable<String>,
+    ): Set<String> {
+        val existing = decodeOrderedReadIds(prefs)
+        val combined = (newestFirstIds.map { it.trim() }.filter { it.isNotEmpty() } + existing)
+            .distinct()
+            .take(MAX_STORED_READ_IDS)
+        val asSet = combined.toSet()
+        prefs[Keys.READ_NOTICE_IDS_ORDERED_JSON] = json.encodeToString(combined)
+        prefs[Keys.READ_NOTICE_IDS] = asSet
+        prefs[Keys.HAS_SEEDED_READ_IDS] = true
+        return asSet
+    }
+
     val preferences: Flow<UserPreferences> = context.dataStore.data.map { prefs ->
         val mode = prefs[Keys.THEME_MODE]?.let {
             runCatching { ThemeMode.valueOf(it) }.getOrNull()
         } ?: ThemeMode.DARK
+        val readIds = decodeOrderedReadIds(prefs).toSet()
+        val pendingIds = (prefs[Keys.PENDING_INBOX_IDS] ?: emptySet())
+            .map { it.trim() }
+            .filter { it.isNotEmpty() && it !in readIds }
+            .toSet()
 
         UserPreferences(
             userName = UserPreferences.sanitizeUserName(prefs[Keys.USER_NAME].orEmpty()),
@@ -121,8 +178,11 @@ class SettingsStore(private val context: Context) {
                 .filter { it.isNotEmpty() }
                 .toSet(),
             lastSeenNoticeIds = prefs[Keys.SEEN_NOTICE_IDS] ?: emptySet(),
-            readNoticeIds = prefs[Keys.READ_NOTICE_IDS] ?: emptySet(),
+            readNoticeIds = readIds,
             hasSeededReadIds = prefs[Keys.HAS_SEEDED_READ_IDS] ?: false,
+            inboxBaselineEpochMillis = prefs[Keys.INBOX_BASELINE_EPOCH_MS] ?: 0L,
+            hasSeededInboxFromServer = prefs[Keys.HAS_SEEDED_INBOX_FROM_SERVER] ?: false,
+            pendingInboxIds = pendingIds,
             reminderTargets = decodeReminderTargets(prefs[Keys.REMINDER_TARGETS_JSON]),
             firedReminderKeys = prefs[Keys.FIRED_REMINDER_KEYS] ?: emptySet(),
         )
@@ -153,12 +213,19 @@ class SettingsStore(private val context: Context) {
         notificationsEnabled: Boolean,
         userName: String = "",
         mutedSites: Set<String>? = null,
+        nowEpochMillis: Long = System.currentTimeMillis(),
     ) {
         val cleanName = UserPreferences.sanitizeUserName(userName)
         context.dataStore.edit { prefs ->
+            val wasCompleted = prefs[Keys.HAS_COMPLETED_ONBOARDING] == true
             prefs[Keys.HAS_COMPLETED_ONBOARDING] = true
             prefs[Keys.NOTIFICATIONS_ENABLED] = notificationsEnabled
             prefs[Keys.USER_NAME] = cleanName
+            if (!wasCompleted || (prefs[Keys.INBOX_BASELINE_EPOCH_MS] ?: 0L) <= 0L) {
+                val existingBaseline = prefs[Keys.INBOX_BASELINE_EPOCH_MS] ?: 0L
+                prefs[Keys.INBOX_BASELINE_EPOCH_MS] = maxOf(existingBaseline, nowEpochMillis)
+                prefs[Keys.PENDING_INBOX_IDS] = emptySet()
+            }
             if (mutedSites != null) {
                 val normalizedMuted = mutedSites
                     .map { it.trim().lowercase(Locale.ROOT) }
@@ -235,18 +302,66 @@ class SettingsStore(private val context: Context) {
     }
 
     suspend fun markSeenNoticeIds(ids: Set<String>) {
+        if (ids.isEmpty()) return
         context.dataStore.edit { prefs ->
             val current = prefs[Keys.SEEN_NOTICE_IDS] ?: emptySet()
-            prefs[Keys.SEEN_NOTICE_IDS] = (current + ids).take(200).toSet()
+            prefs[Keys.SEEN_NOTICE_IDS] = (ids + current).take(MAX_STORED_SEEN_IDS).toSet()
         }
     }
 
-    suspend fun seedReadNoticeIdsIfNeeded(initialIds: Set<String>) {
+    /**
+     * Establishes the user's zero-unread baseline on first launch (or upgrade from pre-baseline builds),
+     * ensuring historical and paginated archive notices never appear as unread notifications.
+     */
+    suspend fun ensureInboxBaselineInitialized(
+        initialNotices: List<NoticeItem>,
+        fromServer: Boolean,
+        nowEpochMillis: Long = System.currentTimeMillis(),
+    ) {
+        val maxDiscovered = maxDiscoveredAtEpochMillis(initialNotices)
+        val initialIds = initialNotices.map { it.id }
         context.dataStore.edit { prefs ->
-            if (prefs[Keys.HAS_SEEDED_READ_IDS] != true && initialIds.isNotEmpty()) {
-                prefs[Keys.HAS_SEEDED_READ_IDS] = true
-                prefs[Keys.READ_NOTICE_IDS] = initialIds.take(400).toSet()
+            val currentBaseline = prefs[Keys.INBOX_BASELINE_EPOCH_MS] ?: 0L
+            val seededFromServer = prefs[Keys.HAS_SEEDED_INBOX_FROM_SERVER] == true
+
+            if (currentBaseline <= 0L) {
+                prefs[Keys.INBOX_BASELINE_EPOCH_MS] = maxOf(nowEpochMillis, maxDiscovered)
+                if (fromServer) {
+                    prefs[Keys.HAS_SEEDED_INBOX_FROM_SERVER] = true
+                }
+                prefs[Keys.PENDING_INBOX_IDS] = emptySet()
+                if (initialIds.isNotEmpty()) {
+                    writeOrderedReadIds(prefs, initialIds)
+                }
+            } else if (fromServer && !seededFromServer) {
+                val pending = prefs[Keys.PENDING_INBOX_IDS] ?: emptySet()
+                val nonPendingMax = maxDiscoveredAtEpochMillis(
+                    initialNotices.filter { it.id !in pending },
+                )
+                prefs[Keys.INBOX_BASELINE_EPOCH_MS] = maxOf(currentBaseline, nonPendingMax)
+                prefs[Keys.HAS_SEEDED_INBOX_FROM_SERVER] = true
+                if (prefs[Keys.HAS_SEEDED_READ_IDS] != true && initialIds.isNotEmpty()) {
+                    writeOrderedReadIds(prefs, initialIds.filter { it !in pending })
+                }
             }
+        }
+    }
+
+    suspend fun recordInboxArrivals(noticeIds: Set<String>) {
+        val cleaned = noticeIds.map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+        if (cleaned.isEmpty()) return
+        context.dataStore.edit { prefs ->
+            val baseline = prefs[Keys.INBOX_BASELINE_EPOCH_MS] ?: 0L
+            val onboarded = prefs[Keys.HAS_COMPLETED_ONBOARDING] == true
+            if (!onboarded && baseline <= 0L) return@edit
+
+            val readIds = decodeOrderedReadIds(prefs).toSet()
+            val unreadArrivals = cleaned - readIds
+            if (unreadArrivals.isEmpty()) return@edit
+
+            val currentPending = prefs[Keys.PENDING_INBOX_IDS] ?: emptySet()
+            prefs[Keys.PENDING_INBOX_IDS] =
+                (unreadArrivals + currentPending).take(MAX_PENDING_INBOX_IDS).toSet()
         }
     }
 
@@ -254,18 +369,27 @@ class SettingsStore(private val context: Context) {
         val cleanId = noticeId.trim()
         if (cleanId.isEmpty()) return
         context.dataStore.edit { prefs ->
-            val current = prefs[Keys.READ_NOTICE_IDS] ?: emptySet()
-            prefs[Keys.READ_NOTICE_IDS] = (setOf(cleanId) + current).take(500).toSet()
-            prefs[Keys.HAS_SEEDED_READ_IDS] = true
+            writeOrderedReadIds(prefs, listOf(cleanId))
+            val pending = prefs[Keys.PENDING_INBOX_IDS] ?: emptySet()
+            if (cleanId in pending) {
+                prefs[Keys.PENDING_INBOX_IDS] = pending - cleanId
+            }
         }
     }
 
-    suspend fun markAllNoticesRead(ids: Set<String>) {
-        val cleanIds = ids.asSequence().map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+    suspend fun markAllNoticesRead(
+        ids: Set<String>,
+        latestDiscoveredEpochMillis: Long = 0L,
+        nowEpochMillis: Long = System.currentTimeMillis(),
+    ) {
+        val cleanIds = ids.asSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
         context.dataStore.edit { prefs ->
-            val current = prefs[Keys.READ_NOTICE_IDS] ?: emptySet()
-            prefs[Keys.READ_NOTICE_IDS] = (cleanIds + current).take(500).toSet()
-            prefs[Keys.HAS_SEEDED_READ_IDS] = true
+            val pending = (prefs[Keys.PENDING_INBOX_IDS] ?: emptySet()).toList()
+            writeOrderedReadIds(prefs, cleanIds + pending)
+            prefs[Keys.PENDING_INBOX_IDS] = emptySet()
+            val currentBaseline = prefs[Keys.INBOX_BASELINE_EPOCH_MS] ?: 0L
+            prefs[Keys.INBOX_BASELINE_EPOCH_MS] =
+                maxOf(currentBaseline, nowEpochMillis, latestDiscoveredEpochMillis)
         }
     }
 
@@ -324,5 +448,11 @@ class SettingsStore(private val context: Context) {
                 .toSet()
             prefs[Keys.FIRED_REMINDER_KEYS] = fired
         }
+    }
+
+    companion object {
+        private const val MAX_STORED_READ_IDS = 1500
+        private const val MAX_STORED_SEEN_IDS = 500
+        private const val MAX_PENDING_INBOX_IDS = 200
     }
 }

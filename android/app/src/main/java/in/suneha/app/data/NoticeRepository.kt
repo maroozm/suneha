@@ -81,8 +81,11 @@ class NoticeRepository(
         resp.copy(items = resp.items.distinctBy { it.id })
     }
 
-    suspend fun refreshNoticesPage(limit: Int = PAGE_SIZE): NoticesResponse = withContext(Dispatchers.IO) {
-        val resp = fetchNoticesPage(limit = limit, offset = 0)
+    suspend fun refreshNoticesPage(
+        limit: Int = PAGE_SIZE,
+        site: String? = null,
+    ): NoticesResponse = withContext(Dispatchers.IO) {
+        val resp = fetchNoticesPage(limit = limit, offset = 0, site = site)
         runCatching {
             writeTextAtomically(feedCacheFile, json.encodeToString(resp.items))
         }
@@ -91,7 +94,16 @@ class NoticeRepository(
         resp
     }
 
-    suspend fun refreshNotices(): List<NoticeItem> = refreshNoticesPage(limit = PAGE_SIZE).items
+    suspend fun clearFeedCache() = withContext(Dispatchers.IO) {
+        runCatching {
+            if (feedCacheFile.exists()) {
+                feedCacheFile.delete()
+            }
+        }
+    }
+
+    suspend fun refreshNotices(site: String? = null): List<NoticeItem> =
+        refreshNoticesPage(limit = PAGE_SIZE, site = site).items
 
     suspend fun fetchNoticeDetail(id: String): NoticeItem = withContext(Dispatchers.IO) {
         api.fetchNoticeDetail(id).item

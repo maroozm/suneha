@@ -240,8 +240,17 @@ export default {
       const params: (string | number)[] = [];
 
       if (site) {
-        where.push("site_key = ?");
-        params.push(site);
+        const sites = site
+          .split(",")
+          .map((s) => s.trim().toLowerCase())
+          .filter((s) => s.length > 0);
+        if (sites.length === 1) {
+          where.push("site_key = ?");
+          params.push(sites[0]!);
+        } else if (sites.length > 1) {
+          where.push(`site_key IN (${sites.map(() => "?").join(", ")})`);
+          params.push(...sites);
+        }
       }
       if (categoryParam) {
         const categories = categoryParam

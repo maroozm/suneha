@@ -64,6 +64,10 @@ import `in`.suneha.app.data.model.NoticeItem
 import `in`.suneha.app.data.store.UserPreferences
 import `in`.suneha.app.ui.SunehaUiState
 import `in`.suneha.app.ui.components.ExpandableNoticeCard
+import `in`.suneha.app.ui.components.NoSubscribedWebsitesCard
+import `in`.suneha.app.ui.components.PortalCatalog
+import `in`.suneha.app.ui.filterBySubscribedWebsites
+import `in`.suneha.app.ui.resolveVisibleSavedNotices
 import `in`.suneha.app.ui.theme.SunehaDesign
 import java.util.Locale
 
@@ -75,6 +79,7 @@ fun SavedScreen(
     expandedNoticeId: String?,
     onToggleExpand: (NoticeItem) -> Unit,
     onOpenInbox: () -> Unit,
+    onOpenSettings: () -> Unit,
     onOpenPdf: (NoticeItem) -> Unit,
     onToggleBookmark: (NoticeItem) -> Unit,
     onToggleReminder: (NoticeItem) -> Unit,
@@ -85,8 +90,32 @@ fun SavedScreen(
     val colors = SunehaDesign.colors
     val focusManager = LocalFocusManager.current
 
-    val unreadCount = remember(uiState.notices, prefs.readNoticeIds) {
-        uiState.notices.count { it.id !in prefs.readNoticeIds }
+    val allWebsitesUnsubscribed = remember(
+        uiState.sources,
+        uiState.notices,
+        prefs.knownAlertSites,
+        prefs.mutedAlertSites,
+    ) {
+        PortalCatalog.resolvePortals(
+            sources = uiState.sources,
+            extraSiteKeys = uiState.notices.map { it.siteKey } +
+                prefs.knownAlertSites +
+                prefs.mutedAlertSites,
+        ).none { prefs.isSiteSubscribed(it.siteKey) }
+    }
+
+    val subscribedNotices = remember(uiState.notices, prefs.mutedAlertSites) {
+        filterBySubscribedWebsites(uiState.notices, prefs.mutedAlertSites)
+    }
+
+    val unreadCount = remember(
+        subscribedNotices,
+        prefs.readNoticeIds,
+        prefs.inboxBaselineEpochMillis,
+        prefs.pendingInboxIds,
+        prefs.mutedAlertSites,
+    ) {
+        prefs.unreadNotices(subscribedNotices).size
     }
 
     val savedDisplayList = remember(
@@ -94,25 +123,15 @@ fun SavedScreen(
         uiState.notices,
         uiState.searchResults,
         prefs.bookmarkedIds,
+        prefs.mutedAlertSites,
     ) {
-        val freshById = (uiState.notices + uiState.searchResults).associateBy { it.id }
-        val byId = LinkedHashMap<String, NoticeItem>()
-        uiState.savedNotices.forEach { item ->
-            if (item.id in prefs.bookmarkedIds) {
-                byId[item.id] = freshById[item.id] ?: item
-            }
-        }
-        uiState.notices.forEach { item ->
-            if (item.id in prefs.bookmarkedIds && item.id !in byId) {
-                byId[item.id] = item
-            }
-        }
-        uiState.searchResults.forEach { item ->
-            if (item.id in prefs.bookmarkedIds && item.id !in byId) {
-                byId[item.id] = item
-            }
-        }
-        byId.values.toList()
+        resolveVisibleSavedNotices(
+            savedNotices = uiState.savedNotices,
+            feedNotices = uiState.notices,
+            searchResults = uiState.searchResults,
+            bookmarkedIds = prefs.bookmarkedIds,
+            mutedSites = prefs.mutedAlertSites,
+        )
     }
 
     var filterQuery by rememberSaveable { mutableStateOf("") }
@@ -243,6 +262,16 @@ fun SavedScreen(
             ),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            if (allWebsitesUnsubscribed) {
+                item(key = "saved_no_websites") {
+                    NoSubscribedWebsitesCard(
+                        onOpenSettings = onOpenSettings,
+                        modifier = Modifier.padding(top = 12.dp),
+                    )
+                }
+                return@LazyColumn
+            }
+
             if (savedDisplayList.isNotEmpty() || filterQuery.isNotEmpty()) {
                 item(key = "saved_filter_search") {
                     Surface(
@@ -412,7 +441,7 @@ fun SavedScreen(
                         notice = notice,
                         isDark = isDark,
                         isExpanded = expandedNoticeId == notice.id,
-                        isUnread = notice.id !in prefs.readNoticeIds,
+                        isUnread = prefs.isNoticeUnread(notice),
                         isBookmarked = notice.id in prefs.bookmarkedIds,
                         isReminded = notice.id in prefs.remindedIds,
                         isPdfCached = notice.id in uiState.cachedPdfIds,

@@ -81,8 +81,11 @@ import `in`.suneha.app.data.store.UserPreferences
 import `in`.suneha.app.ui.SunehaUiState
 import `in`.suneha.app.ui.components.ExpandableNoticeCard
 import `in`.suneha.app.ui.components.HeaderActionCapsule
+import `in`.suneha.app.ui.components.NoSubscribedWebsitesCard
+import `in`.suneha.app.ui.components.PortalCatalog
 import `in`.suneha.app.ui.components.SkeletonNoticeRows
 import `in`.suneha.app.ui.components.SourceBadge
+import `in`.suneha.app.ui.filterBySubscribedWebsites
 import `in`.suneha.app.ui.theme.CategoryVisuals
 import `in`.suneha.app.ui.theme.SunehaDesign
 import `in`.suneha.app.ui.theme.daysUntilDate
@@ -131,6 +134,7 @@ fun HomeScreen(
     onToggleSearch: () -> Unit,
     onSearchQueryChange: (String) -> Unit,
     onOpenInbox: () -> Unit,
+    onOpenSettings: () -> Unit,
     onOpenOpenForms: () -> Unit,
     onOpenArchive: () -> Unit,
     onCloseArchive: () -> Unit,
@@ -149,29 +153,47 @@ fun HomeScreen(
     val focusManager = LocalFocusManager.current
     val searchFocusRequester = remember { FocusRequester() }
 
-    val unreadCount = remember(uiState.notices, prefs.readNoticeIds) {
-        uiState.notices.count { it.id !in prefs.readNoticeIds }
+    val availablePortals = remember(
+        uiState.sources,
+        uiState.notices,
+        prefs.knownAlertSites,
+        prefs.mutedAlertSites,
+    ) {
+        PortalCatalog.resolvePortals(
+            sources = uiState.sources,
+            extraSiteKeys = uiState.notices.map { it.siteKey } +
+                prefs.knownAlertSites +
+                prefs.mutedAlertSites,
+        )
+            .map { it.siteKey }
+            .filter { prefs.isSiteSubscribed(it) }
+    }
+    val allWebsitesUnsubscribed = availablePortals.isEmpty()
+
+    val subscribedNotices = remember(uiState.notices, prefs.mutedAlertSites) {
+        filterBySubscribedWebsites(uiState.notices, prefs.mutedAlertSites)
     }
 
-    val availablePortals = remember(uiState.sources, uiState.notices) {
-        buildList {
-            add("jkssb")
-            add("jkpsc")
-            uiState.sources.forEach { add(it.siteKey) }
-            uiState.notices.forEach { add(it.siteKey) }
-        }
-            .map { it.trim().lowercase(Locale.ROOT) }
-            .filter { it.isNotEmpty() }
-            .distinct()
+    val unreadCount = remember(
+        subscribedNotices,
+        prefs.readNoticeIds,
+        prefs.inboxBaselineEpochMillis,
+        prefs.pendingInboxIds,
+        prefs.mutedAlertSites,
+    ) {
+        prefs.unreadNotices(subscribedNotices).size
     }
 
-    val activePortal = uiState.selectedPortal?.trim()?.lowercase(Locale.ROOT)?.takeIf { it.isNotEmpty() }
+    val activePortal = uiState.selectedPortal
+        ?.trim()
+        ?.lowercase(Locale.ROOT)
+        ?.takeIf { it.isNotEmpty() && prefs.isSiteSubscribed(it) }
 
-    val portalFilteredNotices = remember(uiState.notices, activePortal) {
+    val portalFilteredNotices = remember(subscribedNotices, activePortal) {
         if (activePortal == null) {
-            uiState.notices
+            subscribedNotices
         } else {
-            uiState.notices.filter { it.siteKey.trim().lowercase(Locale.ROOT) == activePortal }
+            subscribedNotices.filter { it.siteKey.trim().lowercase(Locale.ROOT) == activePortal }
         }
     }
 
@@ -230,7 +252,7 @@ fun HomeScreen(
     val showArchiveOrSearchResults = uiState.isArchiveOpen || isSearchMode
 
     val archiveOrSearchList = remember(
-        uiState.notices,
+        subscribedNotices,
         uiState.savedNotices,
         uiState.searchResults,
         uiState.activeServerQuery,
@@ -239,7 +261,11 @@ fun HomeScreen(
         activePortal,
         activeSegment,
         trimmedQuery,
+        prefs.mutedAlertSites,
+        allWebsitesUnsubscribed,
     ) {
+        if (allWebsitesUnsubscribed) return@remember emptyList()
+
         val q = trimmedQuery.lowercase(Locale.ROOT)
         fun matchesQuery(item: NoticeItem): Boolean {
             if (q.isEmpty()) return true
@@ -254,12 +280,13 @@ fun HomeScreen(
                 item.cadres.any { it.lowercase(Locale.ROOT).contains(q) }
         }
 
+        val subscribedSaved = filterBySubscribedWebsites(uiState.savedNotices, prefs.mutedAlertSites)
         val baseList = if (q.isNotEmpty()) {
-            val localMatches = (uiState.notices + uiState.savedNotices)
+            val localMatches = (subscribedNotices + subscribedSaved)
                 .distinctBy { it.id }
                 .filter(::matchesQuery)
             val serverMatches = if (uiState.activeServerQuery.equals(trimmedQuery, ignoreCase = true)) {
-                uiState.searchResults
+                filterBySubscribedWebsites(uiState.searchResults, prefs.mutedAlertSites)
             } else {
                 emptyList()
             }
@@ -270,17 +297,18 @@ fun HomeScreen(
                         .thenByDescending { it.discoveredAt },
                 )
         } else {
-            uiState.notices
+            subscribedNotices
         }
 
         val filteredList = baseList.filter { item ->
+            val siteOk = prefs.isSiteSubscribed(item.siteKey)
             val portalOk = activePortal == null || item.siteKey.trim().lowercase(Locale.ROOT) == activePortal
             val categoryOk = when {
                 isOpenFormsView -> matchesCategorySegment(item, "open")
                 uiState.isArchiveOpen -> matchesCategorySegment(item, activeSegment)
                 else -> true
             }
-            portalOk && categoryOk
+            siteOk && portalOk && categoryOk
         }
 
         if (isOpenFormsView) {
@@ -360,7 +388,7 @@ fun HomeScreen(
     val topBarInsets = WindowInsets.statusBars
         .union(WindowInsets.displayCutout.only(WindowInsetsSides.Top))
     val horizontalInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)
-    val archiveTotal = maxOf(uiState.totalNotices, uiState.notices.size)
+    val archiveTotal = if (allWebsitesUnsubscribed) 0 else maxOf(uiState.totalNotices, subscribedNotices.size)
 
     Column(
         modifier = Modifier
@@ -494,29 +522,31 @@ fun HomeScreen(
                                 onSearchAction = { focusManager.clearFocus() },
                             )
 
-                            // Portal filter chips
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                val allBoardsSelected = activePortal == null
-                                PortalFilterChip(
-                                    label = "All Boards",
-                                    selected = allBoardsSelected,
-                                    onClick = { onSelectPortal(null) },
-                                )
-                                availablePortals.forEach { portalKey ->
-                                    val isSelected = activePortal == portalKey
+                            // Portal filter chips (only shown when 2+ websites are subscribed)
+                            if (availablePortals.size > 1) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    val allBoardsSelected = activePortal == null
                                     PortalFilterChip(
-                                        label = portalKey.uppercase(Locale.ROOT),
-                                        selected = isSelected,
-                                        onClick = {
-                                            onSelectPortal(if (isSelected) null else portalKey)
-                                        },
+                                        label = "All Boards",
+                                        selected = allBoardsSelected,
+                                        onClick = { onSelectPortal(null) },
                                     )
+                                    availablePortals.forEach { portalKey ->
+                                        val isSelected = activePortal == portalKey
+                                        PortalFilterChip(
+                                            label = portalKey.uppercase(Locale.ROOT),
+                                            selected = isSelected,
+                                            onClick = {
+                                                onSelectPortal(if (isSelected) null else portalKey)
+                                            },
+                                        )
+                                    }
                                 }
                             }
 
@@ -599,9 +629,16 @@ fun HomeScreen(
                     }
                 }
 
-                if (!showArchiveOrSearchResults) {
+                if (allWebsitesUnsubscribed) {
+                    item(key = "no_subscribed_websites") {
+                        NoSubscribedWebsitesCard(
+                            onOpenSettings = onOpenSettings,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        )
+                    }
+                } else if (!showArchiveOrSearchResults) {
                     // CURATED HOME DASHBOARD MODE
-                    if (uiState.isLoading && uiState.notices.isEmpty()) {
+                    if (uiState.isLoading && subscribedNotices.isEmpty()) {
                         item(key = "cold_skeleton") {
                             SkeletonNoticeRows(
                                 count = 5,
@@ -946,7 +983,7 @@ fun HomeScreen(
                                     notice = notice,
                                     isDark = isDark,
                                     isExpanded = expandedNoticeId == notice.id,
-                                    isUnread = notice.id !in prefs.readNoticeIds,
+                                    isUnread = prefs.isNoticeUnread(notice),
                                     isBookmarked = notice.id in prefs.bookmarkedIds,
                                     isReminded = notice.id in prefs.remindedIds,
                                     isPdfCached = notice.id in uiState.cachedPdfIds,
@@ -988,7 +1025,7 @@ fun HomeScreen(
                     }
                 } else {
                     // ARCHIVE & UNIVERSAL SEARCH RESULTS MODE
-                    if (uiState.isLoading && uiState.notices.isEmpty()) {
+                    if (uiState.isLoading && subscribedNotices.isEmpty()) {
                         item(key = "archive_skeleton") {
                             SkeletonNoticeRows(
                                 count = 5,
@@ -1061,7 +1098,7 @@ fun HomeScreen(
                                 notice = notice,
                                 isDark = isDark,
                                 isExpanded = expandedNoticeId == notice.id,
-                                isUnread = notice.id !in prefs.readNoticeIds,
+                                isUnread = prefs.isNoticeUnread(notice),
                                 isBookmarked = notice.id in prefs.bookmarkedIds,
                                 isReminded = notice.id in prefs.remindedIds,
                                 isPdfCached = notice.id in uiState.cachedPdfIds,

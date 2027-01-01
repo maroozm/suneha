@@ -298,10 +298,35 @@ fun SettingsScreen(
             // 2) Website Subscriptions Card (Clean Material You website buttons, zero category/FCM clutter)
             item(key = "subscriptions") {
                 SettingsCard(title = "Subscribed Websites", icon = Icons.Rounded.NotificationsActive) {
+                    Text(
+                        text = "Unsubscribed websites are hidden from Home, Dates, Search, Saved & Alerts.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.secondaryInk,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        availablePortals.forEach { portal ->
+                            MaterialYouWebsiteButton(
+                                portal = portal,
+                                subscribed = prefs.isSiteSubscribed(portal.siteKey),
+                                enabled = true,
+                                compact = false,
+                                onClick = { onToggleAlertSite(portal.siteKey) },
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.height(12.dp))
+                    HorizontalDivider(color = colors.hairline)
+                    Spacer(Modifier.height(6.dp))
+
                     ToggleRow(
-                        title = "Notice Alerts",
+                        title = "Push Notifications",
                         subtitle = if (osNotificationsAllowed) {
-                            "Choose which websites you want alerts from"
+                            "Instant phone alerts for your subscribed websites"
                         } else {
                             "Disabled in Android system settings"
                         },
@@ -337,22 +362,6 @@ fun SettingsScreen(
                             ),
                         ) {
                             Text("Open System Notification Settings")
-                        }
-                    }
-
-                    Spacer(Modifier.height(10.dp))
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        availablePortals.forEach { portal ->
-                            MaterialYouWebsiteButton(
-                                portal = portal,
-                                subscribed = portal.siteKey !in prefs.mutedAlertSites,
-                                enabled = notificationsActive,
-                                compact = false,
-                                onClick = { onToggleAlertSite(portal.siteKey) },
-                            )
                         }
                     }
                 }

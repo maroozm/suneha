@@ -14,15 +14,20 @@ import `in`.suneha.app.data.store.ThemeMode
 import `in`.suneha.app.data.store.UserPreferences
 import `in`.suneha.app.notifications.DeadlineReminderWorker
 import `in`.suneha.app.notifications.FcmTopicManager
+import `in`.suneha.app.notifications.NotificationHelper
 import `in`.suneha.app.ui.theme.isFutureOrToday
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -121,26 +126,75 @@ class SunehaViewModel(
 
     init {
         loadInitial()
+        observeLiveInboxArrivals()
+    }
+
+    private fun resolveSubscriptionFilter(
+        prefs: UserPreferences,
+        sources: List<OfficialSource>,
+        selectedPortal: String?,
+    ): SubscriptionSiteFilter {
+        val known = prefs.knownAlertSites +
+            sources.map { it.siteKey } +
+            UserPreferences.DEFAULT_KNOWN_SITES
+        return computeSubscribedSiteFilter(
+            knownSites = known,
+            mutedSites = prefs.mutedAlertSites,
+            selectedPortal = selectedPortal,
+        )
+    }
+
+    private fun observeLiveInboxArrivals() {
+        viewModelScope.launch {
+            settingsStore.preferences
+                .map { it.pendingInboxIds - it.readNoticeIds }
+                .distinctUntilChanged()
+                .collect { activePending ->
+                    if (activePending.isEmpty()) return@collect
+                    val state = _uiState.value
+                    if (state.isLoading || state.isRefreshing) return@collect
+                    val loadedIds = state.notices.asSequence().map { it.id }.toSet()
+                    if ((activePending - loadedIds).isNotEmpty()) {
+                        refresh(showRefreshIndicator = false)
+                    }
+                }
+        }
     }
 
     private fun loadInitial() {
         viewModelScope.launch {
             val initialPrefs = settingsStore.preferences.first()
-            initialPrefs.reminderTargets.values.forEach { target ->
-                DeadlineReminderWorker.scheduleForNotice(getApplication(), target, replace = false)
-            }
+            initialPrefs.reminderTargets.values
+                .filter { initialPrefs.isSiteSubscribed(it.siteKey) }
+                .forEach { target ->
+                    DeadlineReminderWorker.scheduleForNotice(getApplication(), target, replace = false)
+                }
 
             val cached = repository.loadCachedNotices()
-            if (cached.isNotEmpty()) {
-                settingsStore.seedReadNoticeIdsIfNeeded(cached.map { it.id }.toSet())
-            }
             val savedFromDisk = repository.loadSavedNotices()
             val cachedSources = repository.loadCachedSources()
             settingsStore.recordKnownSites(
                 cachedSources.map { it.siteKey } + cached.map { it.siteKey },
             )
-            val bookmarkedIds = initialPrefs.bookmarkedIds
+            if (cached.isNotEmpty() && initialPrefs.inboxBaselineEpochMillis <= 0L) {
+                settingsStore.ensureInboxBaselineInitialized(cached, fromServer = false)
+            }
 
+            val subFilter = resolveSubscriptionFilter(
+                prefs = initialPrefs,
+                sources = cachedSources,
+                selectedPortal = _uiState.value.selectedPortal,
+            )
+            if (subFilter.activePortal != _uiState.value.selectedPortal) {
+                savedStateHandle[KEY_SELECTED_PORTAL] = subFilter.activePortal
+            }
+            val visibleCached = if (subFilter.noneSubscribed) {
+                emptyList()
+            } else {
+                filterBySubscribedWebsites(cached, initialPrefs.mutedAlertSites)
+            }
+
+            val bookmarkedIds = initialPrefs.bookmarkedIds
             val mergedSaved = mergeAndBackfillSaved(
                 existingSaved = savedFromDisk,
                 candidates = cached,
@@ -155,17 +209,18 @@ class SunehaViewModel(
 
             _uiState.update {
                 it.copy(
-                    notices = cached,
+                    notices = visibleCached,
                     savedNotices = mergedSaved,
                     sources = cachedSources,
+                    selectedPortal = subFilter.activePortal,
                     cachedPdfIds = cachedIds,
                     cacheStats = stats,
-                    isLoading = cached.isEmpty(),
+                    isLoading = !subFilter.noneSubscribed && visibleCached.isEmpty(),
                 )
             }
 
             // Re-run restored search query after process death.
-            if (initialQuery.isNotBlank() && initialFilter != "saved") {
+            if (initialQuery.isNotBlank() && initialFilter != "saved" && !subFilter.noneSubscribed) {
                 scheduleServerSearch(initialQuery, immediate = true)
             }
 
@@ -191,64 +246,171 @@ class SunehaViewModel(
                 )
             }
             try {
-                val page = repository.refreshNoticesPage(limit = NoticeRepository.PAGE_SIZE)
+                val prefsBefore = settingsStore.preferences.first()
+                val initialBaseFilter = resolveSubscriptionFilter(
+                    prefs = prefsBefore,
+                    sources = _uiState.value.sources,
+                    selectedPortal = null,
+                )
+
+                if (initialBaseFilter.noneSubscribed) {
+                    val freshSources = runCatching { repository.refreshSources() }.getOrNull()
+                    if (generation != feedGeneration) return@launch
+                    val sources = freshSources ?: _uiState.value.sources
+                    val addedNewSites = settingsStore.recordKnownSites(sources.map { it.siteKey })
+                    if (addedNewSites) {
+                        syncFcmSubscriptions()
+                    }
+                    val latestPrefs = settingsStore.preferences.first()
+                    val recheckedFilter = resolveSubscriptionFilter(
+                        prefs = latestPrefs,
+                        sources = sources,
+                        selectedPortal = null,
+                    )
+                    if (recheckedFilter.noneSubscribed) {
+                        feedOffset = 0
+                        globalHasMore = false
+                        globalTotalNotices = 0
+                        portalOffsets.clear()
+                        portalHasMore.clear()
+                        portalTotals.clear()
+                        savedStateHandle[KEY_SELECTED_PORTAL] = null
+                        repository.clearFeedCache()
+                        val stats = repository.getCacheStats()
+                        _uiState.update {
+                            it.copy(
+                                notices = emptyList(),
+                                searchResults = emptyList(),
+                                sources = sources,
+                                selectedPortal = null,
+                                hasMore = false,
+                                totalNotices = 0,
+                                searchHasMore = false,
+                                searchTotal = 0,
+                                cacheStats = stats,
+                                isLoading = false,
+                                isRefreshing = false,
+                                loadMoreError = null,
+                                errorMessage = null,
+                            )
+                        }
+                        return@launch
+                    }
+                }
+
+                val currentPrefs = settingsStore.preferences.first()
+                val baseFilter = resolveSubscriptionFilter(
+                    prefs = currentPrefs,
+                    sources = _uiState.value.sources,
+                    selectedPortal = null,
+                )
+
+                val (fetchedSources, initialPage) = coroutineScope {
+                    val sourcesJob = async { runCatching { repository.refreshSources() }.getOrNull() }
+                    val pageJob = async {
+                        repository.refreshNoticesPage(
+                            limit = NoticeRepository.PAGE_SIZE,
+                            site = baseFilter.apiSiteParam,
+                        )
+                    }
+                    sourcesJob.await() to pageJob.await()
+                }
                 if (generation != feedGeneration) return@launch
 
-                val globalItems = page.items.distinctBy { it.id }
-                feedOffset = page.pagination.offset + globalItems.size
+                val sources = fetchedSources ?: _uiState.value.sources
+                val addedNewSites = settingsStore.recordKnownSites(
+                    sources.map { it.siteKey } + initialPage.items.map { it.siteKey },
+                )
+                if (addedNewSites) {
+                    syncFcmSubscriptions()
+                }
+
+                val latestPrefs = settingsStore.preferences.first()
+                val updatedBaseFilter = resolveSubscriptionFilter(
+                    prefs = latestPrefs,
+                    sources = sources,
+                    selectedPortal = null,
+                )
+                val page = if (addedNewSites &&
+                    !updatedBaseFilter.noneSubscribed &&
+                    updatedBaseFilter.apiSiteParam != baseFilter.apiSiteParam
+                ) {
+                    repository.refreshNoticesPage(
+                        limit = NoticeRepository.PAGE_SIZE,
+                        site = updatedBaseFilter.apiSiteParam,
+                    )
+                } else {
+                    initialPage
+                }
+                if (generation != feedGeneration) return@launch
+
+                val globalItems = filterBySubscribedWebsites(
+                    notices = page.items.distinctBy { it.id },
+                    mutedSites = latestPrefs.mutedAlertSites,
+                )
+                feedOffset = page.pagination.offset + page.items.distinctBy { it.id }.size
                 globalHasMore = page.pagination.hasMore && globalItems.isNotEmpty()
                 globalTotalNotices = page.pagination.total
                 portalOffsets.clear()
                 portalHasMore.clear()
                 portalTotals.clear()
 
-                val activePortal = _uiState.value.selectedPortal
+                val rawSelectedPortal = _uiState.value.selectedPortal
+                val activePortal = rawSelectedPortal?.takeIf { latestPrefs.isSiteSubscribed(it) }
+                if (activePortal != rawSelectedPortal) {
+                    savedStateHandle[KEY_SELECTED_PORTAL] = activePortal
+                }
+
                 var items = globalItems
                 var effectiveHasMore = globalHasMore
                 var effectiveTotal = globalTotalNotices
 
                 if (activePortal != null) {
-                    val portalPage = runCatching {
-                        repository.fetchNoticesPage(
-                            limit = NoticeRepository.PAGE_SIZE,
-                            offset = 0,
-                            site = activePortal,
-                        )
-                    }.getOrNull()
-                    if (generation != feedGeneration) return@launch
-                    if (portalPage != null) {
-                        val portalItems = portalPage.items.distinctBy { it.id }
-                        portalOffsets[activePortal] = portalPage.pagination.offset + portalItems.size
-                        val pHasMore = portalPage.pagination.hasMore && portalItems.isNotEmpty()
-                        portalHasMore[activePortal] = pHasMore
-                        portalTotals[activePortal] = portalPage.pagination.total
-                        items = sortNoticesChronologically((globalItems + portalItems).distinctBy { it.id })
-                        effectiveHasMore = pHasMore
-                        effectiveTotal = portalPage.pagination.total
+                    if (activePortal == updatedBaseFilter.apiSiteParam) {
+                        portalOffsets[activePortal] = feedOffset
+                        portalHasMore[activePortal] = globalHasMore
+                        portalTotals[activePortal] = globalTotalNotices
+                    } else {
+                        val portalPage = runCatching {
+                            repository.fetchNoticesPage(
+                                limit = NoticeRepository.PAGE_SIZE,
+                                offset = 0,
+                                site = activePortal,
+                            )
+                        }.getOrNull()
+                        if (generation != feedGeneration) return@launch
+                        if (portalPage != null) {
+                            val portalItems = filterBySubscribedWebsites(
+                                notices = portalPage.items.distinctBy { it.id },
+                                mutedSites = latestPrefs.mutedAlertSites,
+                            )
+                            portalOffsets[activePortal] =
+                                portalPage.pagination.offset + portalPage.items.distinctBy { it.id }.size
+                            val pHasMore = portalPage.pagination.hasMore && portalItems.isNotEmpty()
+                            portalHasMore[activePortal] = pHasMore
+                            portalTotals[activePortal] = portalPage.pagination.total
+                            items = sortNoticesChronologically((globalItems + portalItems).distinctBy { it.id })
+                            effectiveHasMore = pHasMore
+                            effectiveTotal = portalPage.pagination.total
+                        }
                     }
                 }
 
-                val sources = runCatching { repository.refreshSources() }
-                    .getOrDefault(_uiState.value.sources)
-                val addedNewSites = settingsStore.recordKnownSites(
-                    sources.map { it.siteKey } + items.map { it.siteKey },
-                )
-                if (addedNewSites) {
-                    syncFcmSubscriptions()
-                }
-                if (items.isNotEmpty()) {
-                    settingsStore.seedReadNoticeIdsIfNeeded(items.map { it.id }.toSet())
-                }
+                settingsStore.ensureInboxBaselineInitialized(items, fromServer = true)
                 settingsStore.markSeenNoticeIds(items.map { it.id }.toSet())
 
                 val changedReminders = settingsStore.syncReminderTargets(items)
-                changedReminders.forEach { target ->
-                    DeadlineReminderWorker.scheduleForNotice(getApplication(), target)
-                }
+                changedReminders
+                    .filter { latestPrefs.isSiteSubscribed(it.siteKey) }
+                    .forEach { target ->
+                        DeadlineReminderWorker.scheduleForNotice(getApplication(), target)
+                    }
 
-                val bookmarkedIds = settingsStore.preferences.first().bookmarkedIds
+                val bookmarkedIds = latestPrefs.bookmarkedIds
                 val updatedSaved = syncSavedSnapshots(items, bookmarkedIds)
-                val cachedIds = repository.getCachedPdfIds((items + updatedSaved + _uiState.value.searchResults).distinctBy { it.id })
+                val cachedIds = repository.getCachedPdfIds(
+                    (items + updatedSaved + _uiState.value.searchResults).distinctBy { it.id },
+                )
                 val stats = repository.getCacheStats()
 
                 _uiState.update {
@@ -256,6 +418,7 @@ class SunehaViewModel(
                         notices = items,
                         savedNotices = updatedSaved,
                         sources = sources,
+                        selectedPortal = activePortal,
                         hasMore = effectiveHasMore,
                         totalNotices = effectiveTotal,
                         cachedPdfIds = cachedIds,
@@ -301,8 +464,16 @@ class SunehaViewModel(
             return
         }
 
+        val currentPrefs = preferences.value
+        val subFilter = resolveSubscriptionFilter(
+            prefs = currentPrefs,
+            sources = state.sources,
+            selectedPortal = state.selectedPortal,
+        )
+        if (subFilter.noneSubscribed) return
+
         val generation = feedGeneration
-        val activePortal = state.selectedPortal
+        val activePortal = subFilter.activePortal
         val offsetToFetch = if (activePortal == null) {
             feedOffset
         } else {
@@ -316,16 +487,18 @@ class SunehaViewModel(
                 val page = repository.fetchNoticesPage(
                     limit = NoticeRepository.PAGE_SIZE,
                     offset = offsetToFetch,
-                    site = activePortal,
+                    site = subFilter.apiSiteParam,
                 )
                 if (generation != feedGeneration || _uiState.value.selectedPortal != activePortal) {
                     _uiState.update { it.copy(isLoadingMore = false) }
                     return@launch
                 }
 
-                val fetched = page.items.distinctBy { it.id }
-                val nextOffset = page.pagination.offset + fetched.size
-                val nextHasMore = page.pagination.hasMore && fetched.isNotEmpty()
+                val latestPrefs = settingsStore.preferences.first()
+                val rawFetched = page.items.distinctBy { it.id }
+                val fetched = filterBySubscribedWebsites(rawFetched, latestPrefs.mutedAlertSites)
+                val nextOffset = page.pagination.offset + rawFetched.size
+                val nextHasMore = page.pagination.hasMore && rawFetched.isNotEmpty()
                 if (activePortal == null) {
                     feedOffset = nextOffset
                     globalHasMore = nextHasMore
@@ -335,8 +508,13 @@ class SunehaViewModel(
                     portalHasMore[activePortal] = nextHasMore
                     portalTotals[activePortal] = page.pagination.total
                 }
-                val merged = sortNoticesChronologically((_uiState.value.notices + fetched).distinctBy { it.id })
-                val bookmarkedIds = settingsStore.preferences.first().bookmarkedIds
+                val merged = sortNoticesChronologically(
+                    filterBySubscribedWebsites(
+                        (_uiState.value.notices + fetched).distinctBy { it.id },
+                        latestPrefs.mutedAlertSites,
+                    ),
+                )
+                val bookmarkedIds = latestPrefs.bookmarkedIds
                 val updatedSaved = syncSavedSnapshots(fetched, bookmarkedIds)
                 val newCachedPdfIds = repository.getCachedPdfIds(fetched)
 
@@ -375,9 +553,16 @@ class SunehaViewModel(
             return
         }
 
+        val currentPrefs = preferences.value
+        val subFilter = resolveSubscriptionFilter(
+            prefs = currentPrefs,
+            sources = state.sources,
+            selectedPortal = state.selectedPortal,
+        )
+        if (subFilter.noneSubscribed) return
+
         val generation = searchGeneration
         val offsetToFetch = searchOffset
-        val activePortal = state.selectedPortal
         _uiState.update { it.copy(isLoadingMoreSearch = true) }
 
         loadMoreSearchJob = viewModelScope.launch {
@@ -385,15 +570,20 @@ class SunehaViewModel(
                 val page = repository.fetchNoticesPage(
                     limit = NoticeRepository.PAGE_SIZE,
                     offset = offsetToFetch,
-                    site = activePortal,
+                    site = subFilter.apiSiteParam,
                     query = query,
                 )
                 if (generation != searchGeneration) return@launch
 
-                val fetched = page.items.distinctBy { it.id }
-                searchOffset = page.pagination.offset + fetched.size
-                val merged = (_uiState.value.searchResults + fetched).distinctBy { it.id }
-                val bookmarkedIds = settingsStore.preferences.first().bookmarkedIds
+                val latestPrefs = settingsStore.preferences.first()
+                val rawFetched = page.items.distinctBy { it.id }
+                val fetched = filterBySubscribedWebsites(rawFetched, latestPrefs.mutedAlertSites)
+                searchOffset = page.pagination.offset + rawFetched.size
+                val merged = filterBySubscribedWebsites(
+                    (_uiState.value.searchResults + fetched).distinctBy { it.id },
+                    latestPrefs.mutedAlertSites,
+                )
+                val bookmarkedIds = latestPrefs.bookmarkedIds
                 val updatedSaved = syncSavedSnapshots(fetched, bookmarkedIds)
                 val newCachedPdfIds = repository.getCachedPdfIds(fetched)
 
@@ -401,7 +591,7 @@ class SunehaViewModel(
                     it.copy(
                         searchResults = merged,
                         savedNotices = updatedSaved,
-                        searchHasMore = page.pagination.hasMore && fetched.isNotEmpty(),
+                        searchHasMore = page.pagination.hasMore && rawFetched.isNotEmpty(),
                         searchTotal = page.pagination.total,
                         cachedPdfIds = it.cachedPdfIds + newCachedPdfIds,
                         isLoadingMoreSearch = false,
@@ -424,7 +614,14 @@ class SunehaViewModel(
         searchGeneration++
 
         val trimmed = rawQuery.trim()
-        if (trimmed.isEmpty() || _uiState.value.selectedFilter == "saved") {
+        val currentPrefs = preferences.value
+        val subFilter = resolveSubscriptionFilter(
+            prefs = currentPrefs,
+            sources = _uiState.value.sources,
+            selectedPortal = _uiState.value.selectedPortal,
+        )
+
+        if (trimmed.isEmpty() || _uiState.value.selectedFilter == "saved" || subFilter.noneSubscribed) {
             searchOffset = 0
             _uiState.update {
                 it.copy(
@@ -447,6 +644,14 @@ class SunehaViewModel(
             }
             if (generation != searchGeneration) return@launch
 
+            val latestPrefsBeforeFetch = settingsStore.preferences.first()
+            val fetchFilter = resolveSubscriptionFilter(
+                prefs = latestPrefsBeforeFetch,
+                sources = _uiState.value.sources,
+                selectedPortal = _uiState.value.selectedPortal,
+            )
+            if (fetchFilter.noneSubscribed) return@launch
+
             _uiState.update {
                 it.copy(
                     isSearching = true,
@@ -459,14 +664,16 @@ class SunehaViewModel(
                 val page = repository.fetchNoticesPage(
                     limit = NoticeRepository.PAGE_SIZE,
                     offset = 0,
-                    site = _uiState.value.selectedPortal,
+                    site = fetchFilter.apiSiteParam,
                     query = trimmed,
                 )
                 if (generation != searchGeneration) return@launch
 
-                val items = page.items.distinctBy { it.id }
-                searchOffset = page.pagination.offset + items.size
-                val bookmarkedIds = settingsStore.preferences.first().bookmarkedIds
+                val latestPrefs = settingsStore.preferences.first()
+                val rawItems = page.items.distinctBy { it.id }
+                val items = filterBySubscribedWebsites(rawItems, latestPrefs.mutedAlertSites)
+                searchOffset = page.pagination.offset + rawItems.size
+                val bookmarkedIds = latestPrefs.bookmarkedIds
                 val updatedSaved = syncSavedSnapshots(items, bookmarkedIds)
                 val newCachedPdfIds = repository.getCachedPdfIds(items)
 
@@ -475,7 +682,7 @@ class SunehaViewModel(
                         searchResults = items,
                         savedNotices = updatedSaved,
                         activeServerQuery = trimmed,
-                        searchHasMore = page.pagination.hasMore && items.isNotEmpty(),
+                        searchHasMore = page.pagination.hasMore && rawItems.isNotEmpty(),
                         searchTotal = page.pagination.total,
                         cachedPdfIds = it.cachedPdfIds + newCachedPdfIds,
                         isSearching = false,
@@ -504,7 +711,8 @@ class SunehaViewModel(
     }
 
     fun selectPortal(siteKey: String?) {
-        val normalized = normalizePortalKey(siteKey)
+        val currentPrefs = preferences.value
+        val normalized = normalizePortalKey(siteKey)?.takeIf { currentPrefs.isSiteSubscribed(it) }
         if (_uiState.value.selectedPortal == normalized) return
         loadMoreJob?.cancel()
         loadMoreJob = null
@@ -545,14 +753,23 @@ class SunehaViewModel(
                 }.getOrNull() ?: return@launch
                 if (generation != feedGeneration) return@launch
 
-                val fetched = page.items.distinctBy { it.id }
-                portalOffsets[normalized] = page.pagination.offset + fetched.size
+                val latestPrefs = settingsStore.preferences.first()
+                if (!latestPrefs.isSiteSubscribed(normalized)) return@launch
+
+                val rawFetched = page.items.distinctBy { it.id }
+                val fetched = filterBySubscribedWebsites(rawFetched, latestPrefs.mutedAlertSites)
+                portalOffsets[normalized] = page.pagination.offset + rawFetched.size
                 val pHasMore = page.pagination.hasMore && fetched.isNotEmpty()
                 portalHasMore[normalized] = pHasMore
                 portalTotals[normalized] = page.pagination.total
 
-                val merged = sortNoticesChronologically((_uiState.value.notices + fetched).distinctBy { it.id })
-                val bookmarkedIds = settingsStore.preferences.first().bookmarkedIds
+                val merged = sortNoticesChronologically(
+                    filterBySubscribedWebsites(
+                        (_uiState.value.notices + fetched).distinctBy { it.id },
+                        latestPrefs.mutedAlertSites,
+                    ),
+                )
+                val bookmarkedIds = latestPrefs.bookmarkedIds
                 val updatedSaved = syncSavedSnapshots(fetched, bookmarkedIds)
                 val newCachedPdfIds = repository.getCachedPdfIds(fetched)
 
@@ -616,19 +833,29 @@ class SunehaViewModel(
     }
 
     fun markNoticeRead(noticeId: String) {
+        NotificationHelper.cancelNoticeNotification(getApplication(), noticeId)
         viewModelScope.launch {
             settingsStore.markNoticeRead(noticeId)
         }
     }
 
     fun markAllNoticesRead() {
-        val ids = (_uiState.value.notices + _uiState.value.savedNotices)
-            .map { it.id }
-            .toSet()
+        val state = _uiState.value
+        val currentPrefs = preferences.value
+        val ids = (
+            state.notices.map { it.id } +
+                state.savedNotices.map { it.id } +
+                currentPrefs.pendingInboxIds
+            ).toSet()
+        val latestDiscovered = maxDiscoveredAtEpochMillis(state.notices)
+        NotificationHelper.cancelAllNoticeNotifications(getApplication())
         viewModelScope.launch {
-            settingsStore.markAllNoticesRead(ids)
+            settingsStore.markAllNoticesRead(
+                ids = ids,
+                latestDiscoveredEpochMillis = latestDiscovered,
+            )
         }
-        showFloatingToast("All notices marked read")
+        showFloatingToast("Notifications cleared")
     }
 
     fun showFloatingToast(message: String) {
@@ -780,31 +1007,99 @@ class SunehaViewModel(
         mutedSites: Set<String>? = null,
     ) {
         viewModelScope.launch {
+            val prevMuted = settingsStore.preferences.first().mutedAlertSites
             settingsStore.completeOnboarding(
                 notificationsEnabled = notificationsEnabled,
                 userName = userName,
                 mutedSites = mutedSites,
             )
+            val updatedPrefs = settingsStore.preferences.first()
+            val newlyMuted = updatedPrefs.mutedAlertSites - prevMuted
+            newlyMuted.forEach { site ->
+                NotificationHelper.cancelPortalNotifications(getApplication(), site)
+            }
+            if (updatedPrefs.mutedAlertSites != prevMuted) {
+                _uiState.update { state ->
+                    val filteredNotices = filterBySubscribedWebsites(
+                        state.notices,
+                        updatedPrefs.mutedAlertSites,
+                    )
+                    val filteredSearch = filterBySubscribedWebsites(
+                        state.searchResults,
+                        updatedPrefs.mutedAlertSites,
+                    )
+                    val nextPortal = state.selectedPortal?.takeIf { updatedPrefs.isSiteSubscribed(it) }
+                    if (nextPortal != state.selectedPortal) {
+                        savedStateHandle[KEY_SELECTED_PORTAL] = nextPortal
+                    }
+                    state.copy(
+                        notices = filteredNotices,
+                        searchResults = filteredSearch,
+                        selectedPortal = nextPortal,
+                        totalNotices = filteredNotices.size,
+                    )
+                }
+            }
             syncFcmSubscriptions()
+            refresh(showRefreshIndicator = false)
         }
     }
 
     fun toggleAlertSite(siteKey: String) {
+        val cleanKey = normalizeSiteKey(siteKey)
+        if (cleanKey.isEmpty()) return
         viewModelScope.launch {
-            settingsStore.toggleAlertSite(siteKey)
+            settingsStore.toggleAlertSite(cleanKey)
+            val updatedPrefs = settingsStore.preferences.first()
+            if (!updatedPrefs.isSiteSubscribed(cleanKey)) {
+                NotificationHelper.cancelPortalNotifications(getApplication(), cleanKey)
+                _uiState.update { state ->
+                    val filteredNotices = filterBySubscribedWebsites(
+                        state.notices,
+                        updatedPrefs.mutedAlertSites,
+                    )
+                    val filteredSearch = filterBySubscribedWebsites(
+                        state.searchResults,
+                        updatedPrefs.mutedAlertSites,
+                    )
+                    val nextPortal = state.selectedPortal?.takeIf { updatedPrefs.isSiteSubscribed(it) }
+                    if (nextPortal != state.selectedPortal) {
+                        savedStateHandle[KEY_SELECTED_PORTAL] = nextPortal
+                    }
+                    val subFilter = resolveSubscriptionFilter(
+                        prefs = updatedPrefs,
+                        sources = state.sources,
+                        selectedPortal = nextPortal,
+                    )
+                    state.copy(
+                        notices = if (subFilter.noneSubscribed) emptyList() else filteredNotices,
+                        searchResults = if (subFilter.noneSubscribed) emptyList() else filteredSearch,
+                        selectedPortal = nextPortal,
+                        hasMore = if (subFilter.noneSubscribed) false else state.hasMore,
+                        totalNotices = if (subFilter.noneSubscribed) 0 else filteredNotices.size,
+                        loadedDetailNotice = state.loadedDetailNotice?.takeIf {
+                            updatedPrefs.isSiteSubscribed(it.siteKey)
+                        },
+                    )
+                }
+            }
             syncFcmSubscriptions()
+            refresh(showRefreshIndicator = false)
         }
     }
 
     fun findNotice(id: String): NoticeItem? {
         val state = _uiState.value
-        return state.notices.firstOrNull { it.id == id }
+        val currentPrefs = preferences.value
+        val candidate = state.notices.firstOrNull { it.id == id }
             ?: state.searchResults.firstOrNull { it.id == id }
             ?: state.savedNotices.firstOrNull { it.id == id }
             ?: state.loadedDetailNotice?.takeIf { it.id == id }
+        return candidate?.takeIf { currentPrefs.isSiteSubscribed(it.siteKey) }
     }
 
     fun ensureNoticeLoaded(id: String) {
+        NotificationHelper.cancelNoticeNotification(getApplication(), id)
         viewModelScope.launch {
             settingsStore.markSeenNoticeIds(setOf(id))
             settingsStore.markNoticeRead(id)
@@ -819,7 +1114,17 @@ class SunehaViewModel(
         detailFetchJob = viewModelScope.launch {
             try {
                 val item = repository.fetchNoticeDetail(id)
-                val bookmarkedIds = settingsStore.preferences.first().bookmarkedIds
+                val latestPrefs = settingsStore.preferences.first()
+                if (!latestPrefs.isSiteSubscribed(item.siteKey)) {
+                    _uiState.update {
+                        it.copy(
+                            detailLoadingId = null,
+                            detailError = "This website is unsubscribed in Settings",
+                        )
+                    }
+                    return@launch
+                }
+                val bookmarkedIds = latestPrefs.bookmarkedIds
                 val updatedSaved = syncSavedSnapshots(listOf(item), bookmarkedIds)
                 val pdfCached = if (repository.getCachedPdfFile(item.id) != null) setOf(item.id) else emptySet()
                 _uiState.update {

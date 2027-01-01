@@ -10,8 +10,9 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import `in`.suneha.app.data.NoticeRepository
 import `in`.suneha.app.data.store.SettingsStore
+import `in`.suneha.app.ui.computeSubscribedSiteFilter
+import `in`.suneha.app.ui.filterBySubscribedWebsites
 import kotlinx.coroutines.flow.first
-import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 class NoticeSyncWorker(
@@ -22,25 +23,36 @@ class NoticeSyncWorker(
     override suspend fun doWork(): Result {
         val store = SettingsStore(applicationContext)
         val prefs = store.preferences.first()
-        if (!prefs.notificationsEnabled) return Result.success()
+
+        val subFilter = computeSubscribedSiteFilter(
+            knownSites = prefs.knownAlertSites,
+            mutedSites = prefs.mutedAlertSites,
+        )
+        if (subFilter.noneSubscribed) return Result.success()
 
         return runCatching {
             val repo = NoticeRepository(applicationContext)
-            val notices = repo.refreshNotices()
+            val notices = repo.refreshNoticesPage(
+                limit = NoticeRepository.PAGE_SIZE,
+                site = subFilter.apiSiteParam,
+            ).items
             store.recordKnownSites(notices.map { it.siteKey })
+            val subscribedNotices = filterBySubscribedWebsites(notices, prefs.mutedAlertSites)
             val seen = prefs.lastSeenNoticeIds
 
-            if (seen.isEmpty()) {
-                // First background run: seed seen IDs without spamming old notices
+            if (seen.isEmpty() || prefs.inboxBaselineEpochMillis <= 0L) {
+                // First background run: establish zero-unread baseline without spamming old notices
+                store.ensureInboxBaselineInitialized(subscribedNotices, fromServer = true)
                 store.markSeenNoticeIds(notices.map { it.id }.toSet())
             } else {
-                val fresh = notices.filter { notice ->
-                    val siteKey = notice.siteKey.trim().lowercase(Locale.ROOT)
-                    notice.id !in seen &&
-                        siteKey !in prefs.mutedAlertSites
+                val fresh = subscribedNotices.filter { notice ->
+                    notice.id !in seen && notice.id !in prefs.readNoticeIds
                 }
                 if (fresh.isNotEmpty()) {
-                    NotificationHelper.showNotices(applicationContext, fresh)
+                    store.recordInboxArrivals(fresh.map { it.id }.toSet())
+                    if (prefs.notificationsEnabled) {
+                        NotificationHelper.showNotices(applicationContext, fresh)
+                    }
                 }
                 store.markSeenNoticeIds(notices.map { it.id }.toSet())
             }
