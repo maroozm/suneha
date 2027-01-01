@@ -452,7 +452,7 @@ fun HomeScreen(
                         )
                         Image(
                             painter = painterResource(id = R.drawable.ic_launcher_foreground),
-                            contentDescription = "Suneha icon",
+                            contentDescription = "JKettilah icon",
                             modifier = Modifier
                                 .fillMaxSize()
                                 .scale(1.42f),
@@ -461,7 +461,7 @@ fun HomeScreen(
                     Spacer(Modifier.width(10.dp))
                     Column(modifier = Modifier.weight(1f, fill = false)) {
                         Text(
-                            text = "Suneha",
+                            text = "JKettilah",
                             style = MaterialTheme.typography.headlineMedium,
                             fontWeight = FontWeight.Bold,
                             color = colors.ink,

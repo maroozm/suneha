@@ -668,7 +668,7 @@ fun DetailScreen(
                             modifier = Modifier.size(16.dp),
                         )
                         Text(
-                            text = "Always verify exact dates and eligibility in the official ${notice.sourceTag} PDF. Suneha is an independent app.",
+                            text = "Always verify exact dates and eligibility in the official ${notice.sourceTag} PDF. JKettilah is an independent app.",
                             style = MaterialTheme.typography.bodySmall,
                             color = colors.secondaryInk,
                         )
@@ -750,7 +750,7 @@ private fun buildCalendarIntent(
         notice.cachedPdfUrl?.takeIf { it.isNotBlank() }?.let { cachedUrl ->
             appendLine("Mirror PDF (fast backup): $cachedUrl")
         }
-        append("Added from Suneha (independent app — verify details in the official ${notice.sourceTag} PDF).")
+        append("Added from JKettilah (independent app — verify details in the official ${notice.sourceTag} PDF).")
     }
     return Intent(Intent.ACTION_INSERT).apply {
         data = CalendarContract.Events.CONTENT_URI

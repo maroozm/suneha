@@ -51,7 +51,7 @@ object NotificationHelper {
             ?.trim()
             ?.uppercase(Locale.ROOT)
             ?.takeIf { it.isNotEmpty() && it != "GENERAL" }
-        return fromGroup ?: "Suneha"
+        return fromGroup ?: "JKettilah"
     }
 
     fun formatPushFallbackTitle(siteKey: String?): String {

@@ -41,7 +41,7 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "in.suneha.app"
+        applicationId = "in.jkettilah.app"
         minSdk = 26
         targetSdk = 35
         versionCode = resolvedVersionCode

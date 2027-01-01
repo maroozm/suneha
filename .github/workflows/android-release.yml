@@ -59,13 +59,13 @@ jobs:
         run: |
           VERSION="${GITHUB_REF_NAME:-manual}"
           mkdir -p "$RUNNER_TEMP/release-assets"
-          cp app/build/outputs/apk/release/*.apk "$RUNNER_TEMP/release-assets/suneha-${VERSION}-release.apk"
-          cp app/build/outputs/bundle/release/*.aab "$RUNNER_TEMP/release-assets/suneha-${VERSION}-release.aab"
+          cp app/build/outputs/apk/release/*.apk "$RUNNER_TEMP/release-assets/JKettilah-${VERSION}-release.apk"
+          cp app/build/outputs/bundle/release/*.aab "$RUNNER_TEMP/release-assets/JKettilah-${VERSION}-release.aab"
 
       - name: Upload release artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: suneha-release-${{ github.ref_name }}
+          name: jkettilah-release-${{ github.ref_name }}
           path: ${{ runner.temp }}/release-assets/*
           retention-days: 30
 

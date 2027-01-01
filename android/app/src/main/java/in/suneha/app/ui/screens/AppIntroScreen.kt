@@ -146,7 +146,7 @@ private data class IntroSceneMeta(
 
 private val INTRO_SCENES = listOf(
     IntroSceneMeta(
-        badge = "1 of 4 · Suneha",
+        badge = "1 of 4 · JKettilah",
         title = "Tidings that reach you first.",
         subtitle = "Instant exam, university & recruitment notices across J&K, distilled into calm clarity.",
         progress = 0.25f,
@@ -165,8 +165,8 @@ private val INTRO_SCENES = listOf(
     ),
     IntroSceneMeta(
         badge = "4 of 4 · Ready",
-        title = "Make Suneha yours.",
-        subtitle = "Enter your name below so Suneha greets you personally right on Home.",
+        title = "Make JKettilah yours.",
+        subtitle = "Enter your name below so JKettilah greets you personally right on Home.",
         progress = 1.0f,
     ),
 )
@@ -683,8 +683,8 @@ fun AppIntroScreen(
                 MaterialYouPrimaryCtaButton(
                     label = when {
                         sceneIndex < INTRO_SCENES.lastIndex -> "Next"
-                        cleanName.isNotEmpty() -> "Enter Suneha as $cleanName"
-                        else -> "Enter Suneha"
+                        cleanName.isNotEmpty() -> "Enter JKettilah as $cleanName"
+                        else -> "Enter JKettilah"
                     },
                     sheenTick = ctaSheenTick,
                     reducedMotion = reducedMotion,
