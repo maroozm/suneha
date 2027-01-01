@@ -534,6 +534,8 @@ private fun SunehaAppShell(
                     vm.clearPdfCache()
                     vm.showFloatingToast("Cleared cached PDFs")
                 },
+                onCheckAlphaUpdate = { vm.checkForAlphaUpdate(manual = true) },
+                onDownloadAlphaUpdate = vm::downloadAlphaUpdate,
                 bottomDockPadding = bottomDockPadding,
             )
         }
@@ -549,6 +551,8 @@ private fun SunehaAppShell(
                     vm.closeArchive()
                 }
             },
+            hasUpdateAvailable = BuildConfig.ALPHA_UPDATER_ENABLED &&
+                uiState.alphaUpdate.availableUpdate != null,
             toastMessage = uiState.toastMessage,
             modifier = Modifier.align(Alignment.BottomCenter),
         )

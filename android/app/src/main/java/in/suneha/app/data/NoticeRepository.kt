@@ -1,6 +1,7 @@
 package `in`.suneha.app.data
 
 import android.content.Context
+import `in`.suneha.app.data.model.AppUpdateInfo
 import `in`.suneha.app.data.model.NoticeItem
 import `in`.suneha.app.data.model.NoticesResponse
 import `in`.suneha.app.data.model.OfficialSource
@@ -180,6 +181,19 @@ class NoticeRepository(
     suspend fun clearPdfCache() = withContext(Dispatchers.IO) {
         pdfDir.listFiles()?.forEach { it.delete() }
     }
+
+    suspend fun fetchAppUpdate(): AppUpdateInfo = api.fetchAppUpdate()
+
+    suspend fun downloadUpdateApk(
+        update: AppUpdateInfo,
+        destination: File,
+        onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit,
+    ): File = api.downloadApkWithProgress(
+        apkUrl = update.apkUrl,
+        destination = destination,
+        expectedSha256 = update.apkSha256,
+        onProgress = onProgress,
+    )
 
     companion object {
         const val PAGE_SIZE = 50

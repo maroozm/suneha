@@ -21,6 +21,21 @@ export const PUBLIC_CACHE_CONTROL =
 
 const SYNC_RUN_RETENTION_DAYS = 14;
 const KNOWN_NOTICES_LIMIT = 1000;
+export const ALPHA_APK_R2_KEY = "releases/suneha-alpha-latest.apk";
+const MAX_RELEASE_NOTES_CHARS = 600;
+
+function decodeBase64Utf8(encoded: string): string | null {
+  try {
+    const binary = atob(encoded.trim());
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return new TextDecoder().decode(bytes);
+  } catch {
+    return null;
+  }
+}
 
 function jsonResponse(
   data: unknown,
@@ -353,6 +368,111 @@ export default {
       });
     }
 
+    if (method === "GET" && path === "/v1/app-update") {
+      const head = await env.PDFS.head(ALPHA_APK_R2_KEY);
+      const noCacheHeaders = {
+        ...CORS_HEADERS,
+        "Cache-Control": "no-store, max-age=0",
+      };
+      if (!head) {
+        return jsonResponse(
+          { available: false, channel: "alpha" },
+          200,
+          noCacheHeaders
+        );
+      }
+
+      const meta = head.customMetadata ?? {};
+      const versionCode = Number.parseInt(meta.version_code ?? "0", 10);
+      const versionName = (meta.version_name ?? "").trim();
+      const commitSha = (meta.commit_sha ?? "").trim();
+      const releaseNotes = (meta.release_notes ?? "").trim();
+      const sha256 = (meta.sha256 ?? "").trim().toLowerCase();
+      const publishedAt = (
+        meta.published_at ??
+        (head.uploaded instanceof Date ? head.uploaded.toISOString() : "")
+      ).trim();
+      const sizeBytes =
+        typeof head.size === "number" && head.size > 0
+          ? head.size
+          : Number.parseInt(meta.size_bytes ?? "0", 10) || 0;
+
+      if (!Number.isFinite(versionCode) || versionCode <= 0 || !versionName) {
+        return jsonResponse(
+          { available: false, channel: "alpha" },
+          200,
+          noCacheHeaders
+        );
+      }
+
+      const versionQuery = encodeURIComponent(
+        `${versionCode}-${commitSha || versionName}`
+      );
+      return jsonResponse(
+        {
+          available: true,
+          channel: "alpha",
+          version_code: versionCode,
+          version_name: versionName,
+          commit_sha: commitSha,
+          release_notes: releaseNotes,
+          published_at: publishedAt,
+          apk_size_bytes: sizeBytes,
+          apk_sha256: sha256,
+          apk_url: `${url.origin}/v1/app-update/apk?v=${versionQuery}`,
+        },
+        200,
+        noCacheHeaders
+      );
+    }
+
+    if ((method === "GET" || method === "HEAD") && path === "/v1/app-update/apk") {
+      const headOrBody =
+        method === "HEAD"
+          ? await env.PDFS.head(ALPHA_APK_R2_KEY)
+          : null;
+      const bodyObj =
+        method === "GET"
+          ? await env.PDFS.get(ALPHA_APK_R2_KEY)
+          : null;
+      const object = headOrBody ?? bodyObj;
+      if (!object) {
+        return jsonResponse(
+          { error: "Alpha APK has not been published yet" },
+          404,
+          CORS_HEADERS
+        );
+      }
+
+      const meta = object.customMetadata ?? {};
+      const safeVer = (meta.version_name ?? "alpha")
+        .trim()
+        .replace(/[^A-Za-z0-9._-]/g, "_") || "alpha";
+      const sha256 = (meta.sha256 ?? "").trim().toLowerCase();
+
+      const headers = new Headers(CORS_HEADERS);
+      headers.set("Content-Type", "application/vnd.android.package-archive");
+      headers.set(
+        "Content-Disposition",
+        `attachment; filename="Suneha-${safeVer}.apk"`
+      );
+      headers.set(
+        "Cache-Control",
+        url.searchParams.has("v") ? "public, max-age=3600" : "no-store"
+      );
+      if (typeof object.size === "number" && object.size > 0) {
+        headers.set("Content-Length", String(object.size));
+      }
+      if (sha256) {
+        headers.set("X-APK-SHA256", sha256);
+        headers.set("ETag", `"${sha256}"`);
+      } else if (object.httpEtag) {
+        headers.set("ETag", object.httpEtag);
+      }
+
+      return new Response(bodyObj ? bodyObj.body : null, { status: 200, headers });
+    }
+
     // -----------------------------------------------------------------------
     // Internal Scraper API (/internal/*)
     // -----------------------------------------------------------------------
@@ -436,6 +556,68 @@ export default {
           },
         });
         return jsonResponse({ ok: true, key });
+      }
+
+      if (method === "PUT" && path === "/internal/app-update/apk") {
+        if (!request.body) {
+          return jsonResponse({ error: "Empty APK request body" }, 400);
+        }
+        const versionCode = Number.parseInt(
+          request.headers.get("X-Version-Code")?.trim() ?? "",
+          10
+        );
+        const versionName = (request.headers.get("X-Version-Name") ?? "").trim();
+        if (!Number.isFinite(versionCode) || versionCode <= 0 || !versionName) {
+          return jsonResponse(
+            { error: "Valid X-Version-Code and X-Version-Name headers are required" },
+            400
+          );
+        }
+
+        const commitSha = (request.headers.get("X-Commit-Sha") ?? "")
+          .trim()
+          .slice(0, 40);
+        const sha256 = (request.headers.get("X-APK-SHA256") ?? "")
+          .trim()
+          .toLowerCase();
+        if (sha256 && !/^[0-9a-f]{64}$/.test(sha256)) {
+          return jsonResponse(
+            { error: "X-APK-SHA256 must be a 64-char hex digest" },
+            400
+          );
+        }
+
+        const notesB64 = request.headers.get("X-Release-Notes-Base64");
+        const decodedNotes = notesB64 ? decodeBase64Utf8(notesB64) : null;
+        const releaseNotes = (
+          decodedNotes ??
+          request.headers.get("X-Release-Notes") ??
+          ""
+        )
+          .trim()
+          .slice(0, MAX_RELEASE_NOTES_CHARS);
+        const publishedAt = new Date().toISOString();
+
+        await env.PDFS.put(ALPHA_APK_R2_KEY, request.body, {
+          httpMetadata: { contentType: "application/vnd.android.package-archive" },
+          customMetadata: {
+            version_code: String(versionCode),
+            version_name: versionName,
+            commit_sha: commitSha,
+            release_notes: releaseNotes,
+            sha256,
+            published_at: publishedAt,
+          },
+        });
+
+        return jsonResponse({
+          ok: true,
+          key: ALPHA_APK_R2_KEY,
+          version_code: versionCode,
+          version_name: versionName,
+          commit_sha: commitSha,
+          published_at: publishedAt,
+        });
       }
 
       if (method === "POST" && path === "/internal/notices") {

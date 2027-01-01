@@ -1,8 +1,10 @@
 package `in`.suneha.app
 
+import `in`.suneha.app.data.model.AppUpdateInfo
 import `in`.suneha.app.data.model.NoticeDetailResponse
 import `in`.suneha.app.data.model.NoticesResponse
 import `in`.suneha.app.data.model.SourcesResponse
+import `in`.suneha.app.data.model.isRemoteAlphaUpdateNewer
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
@@ -104,5 +106,35 @@ class NoticeModelsSerializationTest {
         val sources = json.decodeFromString<SourcesResponse>(sourcesRaw)
         assertEquals("Independent app", sources.disclaimer)
         assertEquals("https://jkssb.nic.in/Whatsnew.html", sources.sources.first().sourceUrl)
+    }
+
+    @Test
+    fun decodesAppUpdateInfoAndEvaluatesNewerAlphaBuildsSafely() {
+        val unavailable = json.decodeFromString<AppUpdateInfo>("""{"available":false,"channel":"alpha"}""")
+        assertFalse(unavailable.available)
+        assertFalse(isRemoteAlphaUpdateNewer(unavailable, installedVersionCode = 128, installedCommitSha = "a0786e7"))
+
+        val remoteRaw = """
+            {
+              "available": true,
+              "channel": "alpha",
+              "version_code": 130,
+              "version_name": "0.1.0-alpha.30",
+              "commit_sha": "f12ab34",
+              "release_notes": "Added alpha in-app APK updater",
+              "published_at": "2027-01-01T17:15:00Z",
+              "apk_size_bytes": 20971520,
+              "apk_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+              "apk_url": "https://suneha-api.syimtxoxo.workers.dev/v1/app-update/apk?v=130-f12ab34"
+            }
+        """.trimIndent()
+        val remote = json.decodeFromString<AppUpdateInfo>(remoteRaw)
+        assertTrue(isRemoteAlphaUpdateNewer(remote, installedVersionCode = 129, installedCommitSha = "a0786e7"))
+        // Same version & same commit -> up to date
+        assertFalse(isRemoteAlphaUpdateNewer(remote, installedVersionCode = 130, installedCommitSha = "f12ab34"))
+        // Same versionCode but hotfix commit -> newer
+        assertTrue(isRemoteAlphaUpdateNewer(remote, installedVersionCode = 130, installedCommitSha = "a0786e7"))
+        // Lower versionCode -> never downgrade
+        assertFalse(isRemoteAlphaUpdateNewer(remote, installedVersionCode = 131, installedCommitSha = "9999999"))
     }
 }

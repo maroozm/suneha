@@ -4,10 +4,13 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
+import `in`.suneha.app.BuildConfig
 import `in`.suneha.app.data.CacheStats
 import `in`.suneha.app.data.NoticeRepository
+import `in`.suneha.app.data.model.AppUpdateInfo
 import `in`.suneha.app.data.model.NoticeItem
 import `in`.suneha.app.data.model.OfficialSource
+import `in`.suneha.app.data.model.isRemoteAlphaUpdateNewer
 import `in`.suneha.app.data.store.ReminderTarget
 import `in`.suneha.app.data.store.SettingsStore
 import `in`.suneha.app.data.store.ThemeMode
@@ -16,6 +19,7 @@ import `in`.suneha.app.notifications.DeadlineReminderWorker
 import `in`.suneha.app.notifications.FcmTopicManager
 import `in`.suneha.app.notifications.NotificationHelper
 import `in`.suneha.app.ui.theme.isFutureOrToday
+import `in`.suneha.app.update.AlphaApkUpdater
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -36,6 +40,18 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.File
 import java.util.Locale
+
+data class AlphaUpdateUiState(
+    val isChecking: Boolean = false,
+    val availableUpdate: AppUpdateInfo? = null,
+    val isUpToDate: Boolean = false,
+    val isDownloading: Boolean = false,
+    val downloadProgress: Float? = null,
+    val downloadedBytes: Long = 0L,
+    val totalBytes: Long = 0L,
+    val readyApkPath: String? = null,
+    val errorMessage: String? = null,
+)
 
 data class SunehaUiState(
     val notices: List<NoticeItem> = emptyList(),
@@ -68,6 +84,7 @@ data class SunehaUiState(
     val detailLoadingId: String? = null,
     val detailError: String? = null,
     val tagFilterEventId: Int = 0,
+    val alphaUpdate: AlphaUpdateUiState = AlphaUpdateUiState(),
 )
 
 class SunehaViewModel(
@@ -94,6 +111,8 @@ class SunehaViewModel(
     private var loadMoreSearchJob: Job? = null
     private var detailFetchJob: Job? = null
     private var toastJob: Job? = null
+    private var updateCheckJob: Job? = null
+    private var updateDownloadJob: Job? = null
 
     private val _preferencesLoaded = MutableStateFlow(false)
     val preferencesLoaded: StateFlow<Boolean> = _preferencesLoaded.asStateFlow()
@@ -127,6 +146,19 @@ class SunehaViewModel(
     init {
         loadInitial()
         observeLiveInboxArrivals()
+        initAlphaUpdater()
+    }
+
+    private fun initAlphaUpdater() {
+        if (!BuildConfig.ALPHA_UPDATER_ENABLED) return
+        viewModelScope.launch {
+            AlphaApkUpdater.pruneStaleApks(
+                context = getApplication(),
+                installedVersionCode = BuildConfig.VERSION_CODE,
+                installedCommitSha = BuildConfig.GIT_COMMIT_SHA,
+            )
+            checkForAlphaUpdate(manual = false)
+        }
     }
 
     private fun resolveSubscriptionFilter(
@@ -1186,6 +1218,172 @@ class SunehaViewModel(
             repository.clearPdfCache()
             val stats = repository.getCacheStats()
             _uiState.update { it.copy(cachedPdfIds = emptySet(), cacheStats = stats) }
+        }
+    }
+
+    fun checkForAlphaUpdate(manual: Boolean = true) {
+        if (!BuildConfig.ALPHA_UPDATER_ENABLED) return
+        if (_uiState.value.alphaUpdate.isDownloading) return
+        updateCheckJob?.cancel()
+        updateCheckJob = viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    alphaUpdate = it.alphaUpdate.copy(
+                        isChecking = true,
+                        errorMessage = null,
+                    ),
+                )
+            }
+            try {
+                val remote = repository.fetchAppUpdate()
+                val isNewer = isRemoteAlphaUpdateNewer(
+                    remote = remote,
+                    installedVersionCode = BuildConfig.VERSION_CODE,
+                    installedCommitSha = BuildConfig.GIT_COMMIT_SHA,
+                )
+                val cachedApk = if (isNewer) {
+                    AlphaApkUpdater.getVerifiedCachedApk(getApplication(), remote)
+                } else {
+                    null
+                }
+                _uiState.update { state ->
+                    state.copy(
+                        alphaUpdate = state.alphaUpdate.copy(
+                            isChecking = false,
+                            availableUpdate = if (isNewer) remote else null,
+                            isUpToDate = !isNewer,
+                            readyApkPath = cachedApk?.absolutePath,
+                            totalBytes = if (isNewer) remote.apkSizeBytes else 0L,
+                            errorMessage = null,
+                        ),
+                    )
+                }
+                if (manual) {
+                    showFloatingToast(
+                        if (isNewer) {
+                            "Update v${remote.versionName} available"
+                        } else {
+                            "You're on the latest alpha build"
+                        },
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (err: Exception) {
+                _uiState.update { state ->
+                    state.copy(
+                        alphaUpdate = state.alphaUpdate.copy(
+                            isChecking = false,
+                            errorMessage = if (manual) {
+                                err.message ?: "Couldn't check for updates"
+                            } else {
+                                null
+                            },
+                        ),
+                    )
+                }
+                if (manual) {
+                    showFloatingToast("Couldn't reach update server")
+                }
+            }
+        }
+    }
+
+    fun downloadAlphaUpdate(onReadyToInstall: (File) -> Unit) {
+        if (!BuildConfig.ALPHA_UPDATER_ENABLED) return
+        val currentAlpha = _uiState.value.alphaUpdate
+        val update = currentAlpha.availableUpdate ?: return
+        if (currentAlpha.isDownloading) return
+
+        updateDownloadJob?.cancel()
+        updateDownloadJob = viewModelScope.launch {
+            val preCached = AlphaApkUpdater.getVerifiedCachedApk(getApplication(), update)
+            if (preCached != null) {
+                _uiState.update { state ->
+                    state.copy(
+                        alphaUpdate = state.alphaUpdate.copy(
+                            isDownloading = false,
+                            readyApkPath = preCached.absolutePath,
+                            errorMessage = null,
+                        ),
+                    )
+                }
+                onReadyToInstall(preCached)
+                return@launch
+            }
+
+            val destination = AlphaApkUpdater.targetApkFile(getApplication(), update)
+            _uiState.update { state ->
+                state.copy(
+                    alphaUpdate = state.alphaUpdate.copy(
+                        isDownloading = true,
+                        downloadProgress = 0f,
+                        downloadedBytes = 0L,
+                        totalBytes = update.apkSizeBytes,
+                        readyApkPath = null,
+                        errorMessage = null,
+                    ),
+                )
+            }
+
+            try {
+                val file = repository.downloadUpdateApk(
+                    update = update,
+                    destination = destination,
+                    onProgress = { downloaded, total ->
+                        val effectiveTotal = if (total > 0L) total else update.apkSizeBytes
+                        val fraction = if (effectiveTotal > 0L) {
+                            (downloaded.toFloat() / effectiveTotal.toFloat()).coerceIn(0f, 1f)
+                        } else {
+                            null
+                        }
+                        _uiState.update { state ->
+                            state.copy(
+                                alphaUpdate = state.alphaUpdate.copy(
+                                    downloadedBytes = downloaded,
+                                    totalBytes = effectiveTotal,
+                                    downloadProgress = fraction,
+                                ),
+                            )
+                        }
+                    },
+                )
+                _uiState.update { state ->
+                    state.copy(
+                        alphaUpdate = state.alphaUpdate.copy(
+                            isDownloading = false,
+                            downloadProgress = 1f,
+                            downloadedBytes = file.length(),
+                            totalBytes = file.length(),
+                            readyApkPath = file.absolutePath,
+                            errorMessage = null,
+                        ),
+                    )
+                }
+                onReadyToInstall(file)
+            } catch (e: CancellationException) {
+                _uiState.update { state ->
+                    state.copy(
+                        alphaUpdate = state.alphaUpdate.copy(
+                            isDownloading = false,
+                            downloadProgress = null,
+                        ),
+                    )
+                }
+                throw e
+            } catch (err: Exception) {
+                _uiState.update { state ->
+                    state.copy(
+                        alphaUpdate = state.alphaUpdate.copy(
+                            isDownloading = false,
+                            downloadProgress = null,
+                            readyApkPath = null,
+                            errorMessage = err.message ?: "APK download failed",
+                        ),
+                    )
+                }
+                showFloatingToast("Update download failed")
+            }
         }
     }
 

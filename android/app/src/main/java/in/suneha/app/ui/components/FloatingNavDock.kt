@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CalendarMonth
@@ -74,6 +75,7 @@ fun FloatingNavDock(
     selectedTab: SunehaDockTab,
     savedCount: Int,
     onSelectTab: (SunehaDockTab) -> Unit,
+    hasUpdateAvailable: Boolean = false,
     toastMessage: String? = null,
     modifier: Modifier = Modifier,
 ) {
@@ -211,12 +213,23 @@ fun FloatingNavDock(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.Center,
                             ) {
-                                Icon(
-                                    imageVector = tab.icon(selected = isSelected),
-                                    contentDescription = tab.label,
-                                    tint = itemFg,
-                                    modifier = Modifier.size(20.dp),
-                                )
+                                Box {
+                                    Icon(
+                                        imageVector = tab.icon(selected = isSelected),
+                                        contentDescription = tab.label,
+                                        tint = itemFg,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                    if (tab == SunehaDockTab.SETTINGS && hasUpdateAvailable && !isSelected) {
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.TopEnd)
+                                                .size(7.dp)
+                                                .clip(CircleShape)
+                                                .background(colors.selectedBg),
+                                        )
+                                    }
+                                }
 
                                 AnimatedVisibility(
                                     visible = isSelected,
