@@ -92,6 +92,7 @@ class FcmTopicAndNotificationGroupingTest {
         )
         assertEquals("JKSSB", NotificationHelper.resolvePortalLabel("", jkssbGroup))
         assertEquals("JKPSC", NotificationHelper.resolvePortalLabel("jkpsc", null))
+        assertEquals("JKettilah", NotificationHelper.resolvePortalLabel("", null))
         assertEquals("New JKPSC Update", NotificationHelper.formatPushFallbackTitle("jkpsc"))
         assertEquals("New Official Update", NotificationHelper.formatPushFallbackTitle(""))
 

@@ -64,13 +64,15 @@ jobs:
           fi
 
       - name: Build Debug APK
-        run: ./gradlew assembleDebug --stacktrace
+        run: |
+          ./gradlew assembleDebug --stacktrace
+          cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/JKettilah-v0.1.0.apk
 
       - name: Upload Debug APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: suneha-debug-apk
-          path: android/app/build/outputs/apk/debug/*.apk
+          name: jkettilah-debug-apk
+          path: android/app/build/outputs/apk/debug/JKettilah-v0.1.0.apk
           retention-days: 14
 
       - name: Publish Alpha OTA APK to Suneha API
@@ -84,7 +86,7 @@ jobs:
             echo "SUNEHA_API_URL or SUNEHA_INGEST_KEY not configured — skipping OTA publish."
             exit 0
           fi
-          APK_FILE=$(ls app/build/outputs/apk/debug/*.apk | head -n 1)
+          APK_FILE="app/build/outputs/apk/debug/JKettilah-v0.1.0.apk"
           COMMIT_COUNT=$(git rev-list --count HEAD)
           COMMIT_SHA=$(git rev-parse --short=7 HEAD)
           VERSION_CODE=$((100 + COMMIT_COUNT))

@@ -476,7 +476,7 @@ class SunehaViewModel(
                     it.copy(
                         isLoading = false,
                         isRefreshing = false,
-                        errorMessage = err.message ?: "Unable to reach Suneha API",
+                        errorMessage = err.message ?: "Unable to reach JKettilah server",
                     )
                 }
             }

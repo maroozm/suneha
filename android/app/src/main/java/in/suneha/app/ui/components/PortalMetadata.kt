@@ -150,7 +150,7 @@ fun SunehaLogoBadge(
         )
         Image(
             painter = painterResource(id = R.drawable.ic_launcher_foreground),
-            contentDescription = "Suneha icon",
+            contentDescription = "JKettilah icon",
             modifier = Modifier
                 .fillMaxSize()
                 .scale(artworkScale),

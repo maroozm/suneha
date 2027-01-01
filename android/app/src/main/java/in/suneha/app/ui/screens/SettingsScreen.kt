@@ -163,7 +163,7 @@ fun SettingsScreen(
             pendingInstallPath = apkFile.absolutePath
             Toast.makeText(
                 context,
-                "Allow 'Install unknown apps' for Suneha to install this update",
+                "Allow 'Install unknown apps' for JKettilah to install this update",
                 Toast.LENGTH_LONG,
             ).show()
             runCatching {
@@ -334,7 +334,7 @@ fun SettingsScreen(
                                 decorationBox = { innerTextField ->
                                     if (nameDraft.isEmpty()) {
                                         Text(
-                                            text = "Shown below Suneha on Home",
+                                            text = "Shown below JKettilah on Home",
                                             style = MaterialTheme.typography.bodyMedium,
                                             color = colors.mutedInk,
                                         )
@@ -655,7 +655,7 @@ fun SettingsScreen(
                                         alphaState.isChecking -> "Checking for new alpha builds…"
                                         alphaState.errorMessage != null -> alphaState.errorMessage
                                         alphaState.isUpToDate -> "You're running the latest alpha build."
-                                        else -> "Get new alpha test builds directly inside Suneha."
+                                        else -> "Get new alpha test builds directly inside JKettilah."
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = if (alphaState.errorMessage != null) {
@@ -774,7 +774,7 @@ fun SettingsScreen(
             item(key = "disclaimer") {
                 SettingsCard(title = "Official Sources & Disclaimer", icon = Icons.Rounded.Shield) {
                     Text(
-                        text = "Suneha is an independent community app and does NOT represent, nor is it affiliated with or endorsed by JKSSB, JKPSC, or any government or university entity.",
+                        text = "JKettilah is an independent community app and does NOT represent, nor is it affiliated with or endorsed by JKSSB, JKPSC, or any government or university entity.",
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.Medium,
                         color = colors.ink,
@@ -847,7 +847,7 @@ fun SettingsScreen(
 
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        text = "Suneha v${BuildConfig.VERSION_NAME}",
+                        text = "JKettilah v${BuildConfig.VERSION_NAME}",
                         style = MaterialTheme.typography.labelSmall,
                         color = colors.mutedInk,
                     )

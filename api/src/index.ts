@@ -184,7 +184,7 @@ export default {
         {
           service: "suneha-api",
           disclaimer:
-            "Suneha is an independent app and is not affiliated with or endorsed by JKSSB or any government entity.",
+            "JKettilah is an independent app and is not affiliated with or endorsed by JKSSB, JKPSC, or any government entity.",
           docs: "/v1/health",
         },
         200,
@@ -235,7 +235,7 @@ export default {
       ).all();
       return cachedJsonResponse(request, {
         disclaimer:
-          "Suneha aggregates publicly available notices for convenience and does not represent any government body. Always verify details against the linked official portals.",
+          "JKettilah aggregates publicly available notices for convenience and does not represent any government body. Always verify details against the linked official portals.",
         sources: results,
       });
     }
@@ -454,7 +454,7 @@ export default {
       headers.set("Content-Type", "application/vnd.android.package-archive");
       headers.set(
         "Content-Disposition",
-        `attachment; filename="Suneha-${safeVer}.apk"`
+        `attachment; filename="JKettilah-${safeVer}.apk"`
       );
       headers.set(
         "Cache-Control",

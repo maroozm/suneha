@@ -908,6 +908,10 @@ describe("alpha in-app APK updater routes", () => {
       "application/vnd.android.package-archive"
     );
     assert.equal(
+      downloadResp.headers.get("Content-Disposition"),
+      'attachment; filename="JKettilah-0.1.0-alpha.29.apk"'
+    );
+    assert.equal(
       downloadResp.headers.get("Content-Length"),
       String(apkBytes.byteLength)
     );

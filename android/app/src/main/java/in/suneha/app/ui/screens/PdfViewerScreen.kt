@@ -1514,7 +1514,7 @@ private fun sanitizePdfFileName(title: String, fallback: File): String {
         .replace(Regex("""\s+"""), "_")
         .trim('_', '.', ' ')
         .take(64)
-    val base = if (cleaned.isNotEmpty()) "Suneha_$cleaned" else fallback.nameWithoutExtension.ifEmpty { "Suneha_Official_PDF" }
+    val base = if (cleaned.isNotEmpty()) "JKettilah_$cleaned" else fallback.nameWithoutExtension.ifEmpty { "JKettilah_Official_PDF" }
     return if (base.endsWith(".pdf", ignoreCase = true)) base else "$base.pdf"
 }
 
