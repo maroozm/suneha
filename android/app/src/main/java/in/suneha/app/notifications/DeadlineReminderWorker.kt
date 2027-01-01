@@ -48,6 +48,9 @@ class DeadlineReminderWorker(
                 continue
             }
             activeIds.add(id)
+            if (!prefs.isSiteSubscribed(target.siteKey)) {
+                continue
+            }
 
             for ((kind, isoDate, targetDate) in trackedDates) {
                 val daysUntil = ChronoUnit.DAYS.between(today, targetDate)

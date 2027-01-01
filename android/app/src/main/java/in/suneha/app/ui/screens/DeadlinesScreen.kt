@@ -59,6 +59,9 @@ import `in`.suneha.app.data.store.UserPreferences
 import `in`.suneha.app.ui.SunehaUiState
 import `in`.suneha.app.ui.components.ExpandableNoticeCard
 import `in`.suneha.app.ui.components.HeaderActionCapsule
+import `in`.suneha.app.ui.components.NoSubscribedWebsitesCard
+import `in`.suneha.app.ui.components.PortalCatalog
+import `in`.suneha.app.ui.filterBySubscribedWebsites
 import `in`.suneha.app.ui.theme.SunehaDesign
 import `in`.suneha.app.ui.theme.daysUntilDate
 import `in`.suneha.app.ui.theme.formatDisplayDate
@@ -81,6 +84,7 @@ fun DeadlinesScreen(
     onToggleExpand: (NoticeItem) -> Unit,
     onToggleSearch: () -> Unit,
     onOpenInbox: () -> Unit,
+    onOpenSettings: () -> Unit,
     onOpenPdf: (NoticeItem) -> Unit,
     onToggleBookmark: (NoticeItem) -> Unit,
     onToggleReminder: (NoticeItem) -> Unit,
@@ -90,8 +94,32 @@ fun DeadlinesScreen(
 ) {
     val colors = SunehaDesign.colors
 
-    val unreadCount = remember(uiState.notices, prefs.readNoticeIds) {
-        uiState.notices.count { it.id !in prefs.readNoticeIds }
+    val allWebsitesUnsubscribed = remember(
+        uiState.sources,
+        uiState.notices,
+        prefs.knownAlertSites,
+        prefs.mutedAlertSites,
+    ) {
+        PortalCatalog.resolvePortals(
+            sources = uiState.sources,
+            extraSiteKeys = uiState.notices.map { it.siteKey } +
+                prefs.knownAlertSites +
+                prefs.mutedAlertSites,
+        ).none { prefs.isSiteSubscribed(it.siteKey) }
+    }
+
+    val subscribedNotices = remember(uiState.notices, prefs.mutedAlertSites) {
+        filterBySubscribedWebsites(uiState.notices, prefs.mutedAlertSites)
+    }
+
+    val unreadCount = remember(
+        subscribedNotices,
+        prefs.readNoticeIds,
+        prefs.inboxBaselineEpochMillis,
+        prefs.pendingInboxIds,
+        prefs.mutedAlertSites,
+    ) {
+        prefs.unreadNotices(subscribedNotices).size
     }
 
     var weekOffset by rememberSaveable { mutableIntStateOf(0) }
@@ -112,8 +140,8 @@ fun DeadlinesScreen(
         }
     }
 
-    val noticesByDeadlineDate = remember(uiState.notices) {
-        uiState.notices
+    val noticesByDeadlineDate = remember(subscribedNotices) {
+        subscribedNotices
             .mapNotNull { notice ->
                 val iso = notice.applyEndDate?.take(10)?.takeIf {
                     runCatching { LocalDate.parse(it) }.isSuccess
@@ -123,8 +151,8 @@ fun DeadlinesScreen(
             .groupBy({ it.first }, { it.second })
     }
 
-    val noticesByExamDate = remember(uiState.notices) {
-        uiState.notices
+    val noticesByExamDate = remember(subscribedNotices) {
+        subscribedNotices
             .mapNotNull { notice ->
                 val iso = notice.eventDate?.take(10)?.takeIf {
                     runCatching { LocalDate.parse(it) }.isSuccess
@@ -134,9 +162,9 @@ fun DeadlinesScreen(
             .groupBy({ it.first }, { it.second })
     }
 
-    val upcomingTimetable = remember(uiState.notices, today) {
+    val upcomingTimetable = remember(subscribedNotices, today) {
         val examCategories = setOf("exam_update", "admit_card", "dv_notice", "date_extension")
-        uiState.notices
+        subscribedNotices
             .filter { notice ->
                 val dlDays = daysUntilDate(notice.applyEndDate, today)
                 val evDays = daysUntilDate(notice.eventDate, today)
@@ -226,6 +254,16 @@ fun DeadlinesScreen(
             ),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            if (allWebsitesUnsubscribed) {
+                item(key = "no_subscribed_websites_dates") {
+                    NoSubscribedWebsitesCard(
+                        onOpenSettings = onOpenSettings,
+                        modifier = Modifier.padding(top = 8.dp),
+                    )
+                }
+                return@LazyColumn
+            }
+
             // Paged Multi-Week 7-Day Calendar Card
             item(key = "weekly_calendar_card") {
                 Surface(
@@ -604,7 +642,7 @@ fun DeadlinesScreen(
                             notice = notice,
                             isDark = isDark,
                             isExpanded = expandedNoticeId == notice.id,
-                            isUnread = notice.id !in prefs.readNoticeIds,
+                            isUnread = prefs.isNoticeUnread(notice),
                             isBookmarked = notice.id in prefs.bookmarkedIds,
                             isReminded = notice.id in prefs.remindedIds,
                             isPdfCached = notice.id in uiState.cachedPdfIds,

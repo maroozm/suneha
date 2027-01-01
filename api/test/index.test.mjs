@@ -240,6 +240,24 @@ describe("public edge caching routes", () => {
     assert.equal(notModified.status, 304);
   });
 
+  it("GET /v1/notices supports comma-separated multi-site filtering", async () => {
+    const db = createFakeDb({
+      first: async () => ({ count: 2 }),
+      all: async () => ({ results: [sampleNoticeRow] }),
+    });
+    const env = makeEnv(db);
+
+    const resp = await worker.fetch(
+      new Request("https://api.example.com/v1/notices?site=JKSSB,ku"),
+      env
+    );
+    assert.equal(resp.status, 200);
+    const listQuery = db.queries.find((q) => q.op === "all");
+    assert.ok(listQuery);
+    assert.match(listQuery.sql, /site_key IN \(\?, \?\)/);
+    assert.deepEqual(listQuery.params.slice(0, 2), ["jkssb", "ku"]);
+  });
+
   it("GET /v1/notices/:id caches hits and does not cache 404s", async () => {
     const db = createFakeDb({
       first: async (_sql, params) => (params[0] === "notice-1" ? sampleNoticeRow : null),

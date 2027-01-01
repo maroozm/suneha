@@ -32,6 +32,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -48,6 +49,8 @@ import `in`.suneha.app.data.model.NoticeItem
 import `in`.suneha.app.data.store.ThemeMode
 import `in`.suneha.app.notifications.NotificationHelper
 import `in`.suneha.app.ui.SunehaViewModel
+import `in`.suneha.app.ui.filterBySubscribedWebsites
+import `in`.suneha.app.ui.resolveVisibleSavedNotices
 import `in`.suneha.app.ui.components.FloatingNavDock
 import `in`.suneha.app.ui.components.NotificationsInboxSheet
 import `in`.suneha.app.ui.components.SunehaDockTab
@@ -380,13 +383,53 @@ private fun SunehaAppShell(
     val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val bottomDockPadding = navBarBottom + 76.dp
 
+    val subscribedNotices = remember(uiState.notices, prefs.mutedAlertSites) {
+        filterBySubscribedWebsites(uiState.notices, prefs.mutedAlertSites)
+    }
+    val unreadInboxNotices = remember(
+        subscribedNotices,
+        prefs.readNoticeIds,
+        prefs.inboxBaselineEpochMillis,
+        prefs.pendingInboxIds,
+        prefs.mutedAlertSites,
+    ) {
+        prefs.unreadNotices(subscribedNotices)
+    }
+    val visibleSavedCount = remember(
+        uiState.savedNotices,
+        uiState.notices,
+        uiState.searchResults,
+        prefs.bookmarkedIds,
+        prefs.mutedAlertSites,
+    ) {
+        resolveVisibleSavedNotices(
+            savedNotices = uiState.savedNotices,
+            feedNotices = uiState.notices,
+            searchResults = uiState.searchResults,
+            bookmarkedIds = prefs.bookmarkedIds,
+            mutedSites = prefs.mutedAlertSites,
+        ).size
+    }
+
+    LaunchedEffect(expandedNoticeId, prefs.mutedAlertSites) {
+        val currentExpanded = expandedNoticeId ?: return@LaunchedEffect
+        if (vm.findNotice(currentExpanded) == null) {
+            expandedNoticeId = null
+        }
+    }
+
+    val openSettingsAction: () -> Unit = {
+        expandedNoticeId = null
+        if (uiState.isArchiveOpen) vm.closeArchive()
+        if (uiState.isSearchOpen) vm.toggleSearch()
+        currentTab = SunehaDockTab.SETTINGS
+    }
+
     NotificationsInboxSheet(
         visible = isInboxOpen,
-        notices = uiState.notices,
-        readNoticeIds = prefs.readNoticeIds,
-        reminderTargets = prefs.reminderTargets.values,
+        unreadNotices = unreadInboxNotices,
         onDismiss = { isInboxOpen = false },
-        onMarkAllRead = vm::markAllNoticesRead,
+        onClearAll = vm::markAllNoticesRead,
         onOpenNotice = { notice ->
             vm.markNoticeRead(notice.id)
             isInboxOpen = false
@@ -411,6 +454,7 @@ private fun SunehaAppShell(
                 onToggleSearch = vm::toggleSearch,
                 onSearchQueryChange = vm::updateSearchQuery,
                 onOpenInbox = { isInboxOpen = true },
+                onOpenSettings = openSettingsAction,
                 onOpenOpenForms = {
                     expandedNoticeId = null
                     vm.openArchive(initialFilter = "open")
@@ -451,6 +495,7 @@ private fun SunehaAppShell(
                     if (!uiState.isSearchOpen) vm.toggleSearch()
                 },
                 onOpenInbox = { isInboxOpen = true },
+                onOpenSettings = openSettingsAction,
                 onOpenPdf = openPdfAction,
                 onToggleBookmark = toggleBookmarkAction,
                 onToggleReminder = toggleReminderAction,
@@ -466,6 +511,7 @@ private fun SunehaAppShell(
                 expandedNoticeId = expandedNoticeId,
                 onToggleExpand = toggleExpandAction,
                 onOpenInbox = { isInboxOpen = true },
+                onOpenSettings = openSettingsAction,
                 onOpenPdf = openPdfAction,
                 onToggleBookmark = toggleBookmarkAction,
                 onToggleReminder = toggleReminderAction,
@@ -494,7 +540,7 @@ private fun SunehaAppShell(
 
         FloatingNavDock(
             selectedTab = currentTab,
-            savedCount = prefs.bookmarkedIds.size,
+            savedCount = visibleSavedCount,
             onSelectTab = { nextTab ->
                 if (nextTab != currentTab) {
                     expandedNoticeId = null
