@@ -53,7 +53,7 @@ const ALLOWED_SUFFIXES = [
   ".edu.in",
   ".org.in",
 ];
-const ALLOWED_EXACT_OR_SUBDOMAINS = ["kashmiruniversity.net"];
+const ALLOWED_EXACT_OR_SUBDOMAINS = ["kashmiruniversity.net", "coeju.com"];
 
 export function isAllowedOfficialHost(rawHostname) {
   if (typeof rawHostname !== "string") return false;

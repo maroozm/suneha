@@ -30,6 +30,9 @@ describe("india-relay security and allowlist", () => {
     assert.equal(isAllowedOfficialHost("jkssb.nic.in"), true);
     assert.equal(isAllowedOfficialHost("jk.gov.in"), true);
     assert.equal(isAllowedOfficialHost("jammuuniversity.ac.in"), true);
+    assert.equal(isAllowedOfficialHost("www.jammuuniversity.ac.in"), true);
+    assert.equal(isAllowedOfficialHost("coeju.com"), true);
+    assert.equal(isAllowedOfficialHost("www.coeju.com"), true);
     assert.equal(isAllowedOfficialHost("kashmiruniversity.net"), true);
 
     assert.equal(isAllowedOfficialHost("nic.in"), false);

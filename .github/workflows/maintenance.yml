@@ -15,7 +15,7 @@ on:
         type: string
         default: "14"
       site:
-        description: "Optional comma-separated site_key filter (e.g. jkssb,jkpsc)"
+        description: "Optional comma-separated site_key filter (e.g. jkssb,jkpsc,ju)"
         type: string
         default: ""
       dry_run:

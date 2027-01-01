@@ -13,6 +13,7 @@ export const DEFAULT_DISPATCH_LIMIT = "15";
 // require a real HTML row delta (>= 120 bytes) before treating homepage Content-Length alone as changed.
 export const DYNAMIC_CONTENT_LENGTH_MIN_DELTA = 120;
 export const JKPSC_LOOKAHEAD_STEPS = 4;
+export const COEJU_LOOKAHEAD_STEPS = 2;
 export const INDIA_GEOFENCED_SITES: ReadonlySet<string> = new Set(["jkpsc"]);
 // Allow >= 25s so dual-stack Cloudflare edge fetches can fall back from broken .nic.in IPv6 AAAA records to IPv4.
 const HEAD_TIMEOUT_MS = 25_000;
@@ -248,6 +249,113 @@ export function extractJkpscNidFromUrl(url: string): number | null {
   return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
 }
 
+export function extractCoejuDetParams(
+  url: string
+): { type: number; id: number } | null {
+  const match = url.match(/det\.aspx\?(?:[^#]*&)?type=(\d+)&id=(\d+)\b/i);
+  if (!match?.[1] || !match?.[2]) return null;
+  const type = Number.parseInt(match[1], 10);
+  const id = Number.parseInt(match[2], 10);
+  if (!Number.isSafeInteger(type) || !Number.isSafeInteger(id) || id <= 0) {
+    return null;
+  }
+  return { type, id };
+}
+
+interface CoejuLookaheadHit {
+  type1Max: number | null;
+  type2Max: number | null;
+  label: string;
+}
+
+async function probeCoejuNextIds(env: Env): Promise<CoejuLookaheadHit | null> {
+  const { results } = await env.DB.prepare(
+    `SELECT official_url
+     FROM notices
+     WHERE site_key = 'ju' AND official_url LIKE '%coeju.com/det.aspx%'
+     ORDER BY discovered_at DESC
+     LIMIT 60`
+  )
+    .all<{ official_url: string }>()
+    .catch(() => ({ results: [] as Array<{ official_url: string }> }));
+
+  const maxByType = new Map<number, number>();
+  for (const row of results) {
+    const parsed = extractCoejuDetParams(row.official_url);
+    if (!parsed) continue;
+    const prev = maxByType.get(parsed.type) ?? 0;
+    if (parsed.id > prev) {
+      maxByType.set(parsed.type, parsed.id);
+    }
+  }
+
+  const probeJobs: Array<{ type: number; id: number }> = [];
+  for (const noticeType of [1, 2]) {
+    const maxKnown = maxByType.get(noticeType) ?? 0;
+    if (maxKnown <= 0) continue;
+    for (let step = 1; step <= COEJU_LOOKAHEAD_STEPS; step++) {
+      probeJobs.push({ type: noticeType, id: maxKnown + step });
+    }
+  }
+  if (probeJobs.length === 0) return null;
+
+  const hits = (
+    await Promise.all(
+      probeJobs.map(async ({ type, id }) => {
+        const rawUrl = `https://www.coeju.com/det.aspx?type=${type}&id=${id}`;
+        const { fetchUrl, headers } = buildWatcherFetchTarget(
+          rawUrl,
+          "ju",
+          {
+            "User-Agent": WATCHER_USER_AGENT,
+            "Cache-Control": "no-cache",
+          },
+          env
+        );
+        try {
+          const resp = await fetch(fetchUrl, {
+            method: "GET",
+            headers,
+            redirect: "follow",
+            signal: AbortSignal.timeout(HEAD_TIMEOUT_MS),
+            cf: { cacheTtl: 0 },
+          });
+          if (resp.status !== 200) {
+            await resp.body?.cancel();
+            return null;
+          }
+          const html = await resp.text();
+          if (html.includes('id="Button1"') || html.includes('name="Button1"')) {
+            return { type, id };
+          }
+          return null;
+        } catch {
+          return null;
+        }
+      })
+    )
+  ).filter((item): item is { type: number; id: number } => item !== null);
+
+  if (hits.length === 0) return null;
+  let type1Max: number | null = null;
+  let type2Max: number | null = null;
+  for (const hit of hits) {
+    if (hit.type === 1) {
+      type1Max = type1Max === null ? hit.id : Math.max(type1Max, hit.id);
+    } else if (hit.type === 2) {
+      type2Max = type2Max === null ? hit.id : Math.max(type2Max, hit.id);
+    }
+  }
+  const parts: string[] = [];
+  if (type1Max !== null) parts.push(`t1_${type1Max}`);
+  if (type2Max !== null) parts.push(`t2_${type2Max}`);
+  return {
+    type1Max,
+    type2Max,
+    label: parts.join("_"),
+  };
+}
+
 async function probeJkpscNextNids(env: Env): Promise<JkpscLookaheadHit | null> {
   const { results } = await env.DB.prepare(
     `SELECT official_url
@@ -377,12 +485,36 @@ async function probeSourceHead(
     let reason = evaluation.reason;
     let fingerprint = buildHeadFingerprint(evaluation);
 
+    // Dynamic chunked portals (e.g. coeju.com) emit no Last-Modified, ETag, or Content-Length
+    // on HEAD; avoid infinite 'initial_sync' loops once synced and rely on deterministic ID lookahead.
+    if (
+      changed &&
+      reason === "initial_sync" &&
+      evaluation.remoteLastModified === null &&
+      evaluation.remoteEtag === null &&
+      evaluation.remoteContentLength === null &&
+      source.last_checked_at !== null
+    ) {
+      changed = false;
+      reason = "no_head_metadata";
+    }
+
     if (source.site_key === "jkpsc") {
       const lookahead = await probeJkpscNextNids(env);
       if (lookahead !== null) {
         changed = true;
         reason = `jkpsc_new_nid_${lookahead.highestNewNid}`;
         fingerprint = `nid=${lookahead.highestNewNid}|len=${lookahead.pdfBytes}`;
+      }
+    } else if (
+      source.site_key === "ju" &&
+      (source.id === "ju_coe_exams" || source.source_url.toLowerCase().includes("coeju.com"))
+    ) {
+      const coejuLookahead = await probeCoejuNextIds(env);
+      if (coejuLookahead !== null) {
+        changed = true;
+        reason = `coeju_new_${coejuLookahead.label}`;
+        fingerprint = `coeju=${coejuLookahead.label}`;
       }
     }
 

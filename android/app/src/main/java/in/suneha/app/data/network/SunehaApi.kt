@@ -11,7 +11,9 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import okhttp3.CacheControl
 import okhttp3.Dns
+import okhttp3.FormBody
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
@@ -33,6 +35,30 @@ class PdfDownloadException(
     val canFallbackToBrowser: Boolean = true,
     cause: Throwable? = null,
 ) : IOException(message, cause)
+
+internal fun isCoejuDetUrl(rawUrl: String): Boolean {
+    val parsed = rawUrl.trim().toHttpUrlOrNull() ?: return false
+    val host = parsed.host.lowercase()
+    return (host == "coeju.com" || host.endsWith(".coeju.com")) &&
+        parsed.encodedPath.lowercase().endsWith("/det.aspx")
+}
+
+internal fun extractCoejuPostFields(html: String): Map<String, String>? {
+    if (!html.contains("Button1", ignoreCase = true)) return null
+    val fields = linkedMapOf("Button1" to "DOWNLOAD")
+    val inputTagRegex = Regex("<input\\b[^>]*>", RegexOption.IGNORE_CASE)
+    val nameRegex = Regex("""name\s*=\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+    val valueRegex = Regex("""value\s*=\s*["']([^"']*)["']""", RegexOption.IGNORE_CASE)
+    for (tag in inputTagRegex.findAll(html)) {
+        val rawTag = tag.value
+        val name = nameRegex.find(rawTag)?.groupValues?.getOrNull(1) ?: continue
+        if (name == "__VIEWSTATE" || name == "__VIEWSTATEGENERATOR" || name == "__EVENTVALIDATION") {
+            val value = valueRegex.find(rawTag)?.groupValues?.getOrNull(1) ?: ""
+            fields[name] = value
+        }
+    }
+    return if (fields.containsKey("__VIEWSTATE")) fields else null
+}
 
 internal fun hasPdfMagicHeader(bytes: ByteArray, length: Int = bytes.size): Boolean {
     val limit = minOf(length, bytes.size)
@@ -142,12 +168,43 @@ class SunehaApi(
         val tempFile = File(destination.parentFile, "${destination.name}.part")
         if (tempFile.exists()) tempFile.delete()
 
-        val req = Request.Builder()
-            .url(pdfUrl)
-            .header("Accept", "application/pdf,application/octet-stream;q=0.9,*/*;q=0.8")
-            .header("User-Agent", PDF_USER_AGENT)
-            .get()
-            .build()
+        val req = if (isCoejuDetUrl(pdfUrl)) {
+            val popupReq = Request.Builder()
+                .url(pdfUrl)
+                .header("User-Agent", PDF_USER_AGENT)
+                .get()
+                .build()
+            val popupHtml = pdfClient.newCall(popupReq).execute().use { popupResp ->
+                if (!popupResp.isSuccessful) {
+                    throw PdfDownloadException(
+                        message = "Could not load COEJU notice page (HTTP ${popupResp.code})",
+                        httpCode = popupResp.code,
+                    )
+                }
+                popupResp.body?.string().orEmpty()
+            }
+            val formFields = extractCoejuPostFields(popupHtml)
+                ?: throw PdfDownloadException(
+                    message = "COEJU notice page did not expose a PDF download button. Open it in your browser instead.",
+                )
+            val formBodyBuilder = FormBody.Builder()
+            for ((k, v) in formFields) {
+                formBodyBuilder.add(k, v)
+            }
+            Request.Builder()
+                .url(pdfUrl)
+                .header("Accept", "application/pdf,application/octet-stream;q=0.9,*/*;q=0.8")
+                .header("User-Agent", PDF_USER_AGENT)
+                .post(formBodyBuilder.build())
+                .build()
+        } else {
+            Request.Builder()
+                .url(pdfUrl)
+                .header("Accept", "application/pdf,application/octet-stream;q=0.9,*/*;q=0.8")
+                .header("User-Agent", PDF_USER_AGENT)
+                .get()
+                .build()
+        }
 
         try {
             val digest = MessageDigest.getInstance("SHA-256")
