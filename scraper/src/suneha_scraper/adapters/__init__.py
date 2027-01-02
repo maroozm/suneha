@@ -5,6 +5,13 @@ import logging
 from suneha_scraper.adapters.base import SourceAdapter
 from suneha_scraper.adapters.jkpsc import JkpscHomepageAdapter
 from suneha_scraper.adapters.jkssb import JkssbAdvertisementsAdapter, JkssbWhatsNewAdapter
+from suneha_scraper.adapters.ju import (
+    JuAnnouncementsAdapter,
+    JuCoeExamsAdapter,
+    JuNonTeachingJobsAdapter,
+    JuStudentNotificationsAdapter,
+    JuTeachingJobsAdapter,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -12,6 +19,11 @@ ADAPTER_REGISTRY: dict[str, type[SourceAdapter]] = {
     JkssbWhatsNewAdapter.source_id: JkssbWhatsNewAdapter,
     JkssbAdvertisementsAdapter.source_id: JkssbAdvertisementsAdapter,
     JkpscHomepageAdapter.source_id: JkpscHomepageAdapter,
+    JuAnnouncementsAdapter.source_id: JuAnnouncementsAdapter,
+    JuStudentNotificationsAdapter.source_id: JuStudentNotificationsAdapter,
+    JuCoeExamsAdapter.source_id: JuCoeExamsAdapter,
+    JuNonTeachingJobsAdapter.source_id: JuNonTeachingJobsAdapter,
+    JuTeachingJobsAdapter.source_id: JuTeachingJobsAdapter,
 }
 
 

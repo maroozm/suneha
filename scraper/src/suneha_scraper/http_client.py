@@ -11,6 +11,7 @@ from urllib.parse import quote, urljoin, urlsplit, urlunsplit
 
 import certifi
 import httpx
+from bs4 import BeautifulSoup
 
 logger = logging.getLogger(__name__)
 
@@ -233,8 +234,33 @@ def fetch_page(
     raise RuntimeError(f"Failed to fetch {url} after {retries} attempts: {last_exc}") from last_exc
 
 
+def is_coeju_det_url(url: str) -> bool:
+    """Return True for Controller of Examinations JU ASP.NET WebForms `det.aspx` download popups."""
+    parts = urlsplit(url.strip())
+    host = parts.netloc.lower()
+    return (host == "coeju.com" or host.endswith(".coeju.com")) and parts.path.lower().endswith(
+        "/det.aspx"
+    )
+
+
+def _extract_coeju_post_fields(html: str) -> dict[str, str] | None:
+    soup = BeautifulSoup(html, "html.parser")
+    if soup.find(id="Button1") is None and soup.find("input", {"name": "Button1"}) is None:
+        return None
+    fields: dict[str, str] = {"Button1": "DOWNLOAD"}
+    for name in ("__VIEWSTATE", "__VIEWSTATEGENERATOR", "__EVENTVALIDATION"):
+        inp = soup.find("input", {"name": name})
+        if inp is not None and inp.get("value") is not None:
+            fields[name] = str(inp.get("value"))
+    if "__VIEWSTATE" not in fields:
+        return None
+    return fields
+
+
 def head_pdf_metadata(client: httpx.Client, url: str) -> tuple[str | None, int | None]:
     """Lightweight HEAD check to detect silent PDF overwrites without re-downloading."""
+    if is_coeju_det_url(url):
+        return None, None
     try:
         resp = client.head(url)
         if resp.status_code == 200:
@@ -251,6 +277,22 @@ LivenessStatus = Literal["alive", "missing", "error"]
 
 def _probe_pdf_once(client: httpx.Client, url: str, site_key: str) -> LivenessStatus:
     """Perform a single lightweight liveness check for an official notice PDF URL."""
+    if is_coeju_det_url(url):
+        try:
+            resp = client.get(url)
+            if resp.status_code in (404, 410):
+                return "missing"
+            if resp.status_code != 200:
+                return "error"
+            text = resp.text
+            if 'id="Button1"' in text or 'name="Button1"' in text:
+                return "alive"
+            if 'id="form1"' in text and 'id="lbldata"' in text:
+                return "missing"
+            return "error"
+        except (httpx.HTTPError, httpx.TimeoutException):
+            return "error"
+
     is_jkpsc_downloader = (
         site_key.strip().lower() == "jkpsc" or "downloader1.ashx" in url.lower()
     )
@@ -343,11 +385,26 @@ def download_pdf(
     max_bytes: int,
     retries: int = 3,
 ) -> PdfDownloadResult:
-    """Download PDF with streaming size cap and %PDF magic-header verification."""
+    """Download PDF with streaming size cap and %PDF magic-header verification.
+
+    Supports both direct PDF URLs (GET) and COEJU ASP.NET WebForms `det.aspx` download popups
+    (GET form tokens -> streaming POST `Button1=DOWNLOAD`).
+    """
     last_exc: Exception | None = None
+    coeju_det = is_coeju_det_url(url)
     for attempt in range(1, retries + 1):
         try:
-            with client.stream("GET", url) as resp:
+            if coeju_det:
+                page_resp = client.get(url)
+                page_resp.raise_for_status()
+                post_fields = _extract_coeju_post_fields(page_resp.text)
+                if not post_fields:
+                    raise ValueError(f"COEJU det.aspx page has no DOWNLOAD form button: {url}")
+                stream_ctx = client.stream("POST", url, data=post_fields)
+            else:
+                stream_ctx = client.stream("GET", url)
+
+            with stream_ctx as resp:
                 resp.raise_for_status()
                 chunks: list[bytes] = []
                 total = 0

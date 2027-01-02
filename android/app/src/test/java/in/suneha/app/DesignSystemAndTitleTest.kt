@@ -4,6 +4,8 @@ import androidx.compose.ui.graphics.Color
 import `in`.suneha.app.data.model.NoticeItem
 import `in`.suneha.app.data.model.OfficialSource
 import `in`.suneha.app.data.model.stripLeadingSitePrefix
+import `in`.suneha.app.data.network.extractCoejuPostFields
+import `in`.suneha.app.data.network.isCoejuDetUrl
 import `in`.suneha.app.data.store.UserPreferences
 import `in`.suneha.app.ui.components.PortalCatalog
 import `in`.suneha.app.ui.theme.CategoryVisuals
@@ -27,6 +29,10 @@ class DesignSystemAndTitleTest {
         assertEquals(
             "Combined Competitive Mains Schedule",
             stripLeadingSitePrefix("jkpsc - Combined Competitive Mains Schedule", "JKPSC"),
+        )
+        assertEquals(
+            "Date Sheet: LL.M. 1st Semester Exams",
+            stripLeadingSitePrefix("JU: Date Sheet: LL.M. 1st Semester Exams", "ju"),
         )
         // Preserve natural English sentences where site_key is the grammatical subject
         assertEquals(
@@ -64,7 +70,7 @@ class DesignSystemAndTitleTest {
     }
 
     @Test
-    fun portalCatalogPrioritizesJkssbAndJkpscAndResolvesFuturePortals() {
+    fun portalCatalogPrioritizesKnownPortalsAndResolvesFuturePortals() {
         val portals = PortalCatalog.resolvePortals(
             sources = listOf(
                 OfficialSource(
@@ -75,11 +81,38 @@ class DesignSystemAndTitleTest {
                 ),
             ),
         )
-        assertEquals(listOf("jkssb", "jkpsc", "ku"), portals.map { it.siteKey })
+        assertEquals(listOf("jkssb", "jkpsc", "ju", "ku"), portals.map { it.siteKey })
         assertEquals("jkssb.nic.in", portals[0].domain)
         assertEquals("jkpsc.nic.in", portals[1].domain)
-        assertEquals("kashmiruniversity.net", portals[2].domain)
-        assertEquals("Kashmir University", portals[2].fullName)
+        assertEquals("jammuuniversity.ac.in", portals[2].domain)
+        assertEquals("University of Jammu", portals[2].fullName)
+        assertEquals("kashmiruniversity.net", portals[3].domain)
+        assertEquals("Kashmir University", portals[3].fullName)
+    }
+
+    @Test
+    fun coejuDetUrlAndFormFieldExtractionWorkForNativePdfDownload() {
+        assertTrue(isCoejuDetUrl("https://www.coeju.com/det.aspx?type=1&id=14461"))
+        assertTrue(isCoejuDetUrl("https://coeju.com/det.aspx?type=2&id=5056"))
+        assertTrue(!isCoejuDetUrl("https://www.coeju.com/onlinerrportal.pdf"))
+        assertTrue(!isCoejuDetUrl("https://www.jammuuniversity.ac.in/det.aspx"))
+
+        val html = """
+            <form method="post" action="det.aspx?type=1&amp;id=14461">
+              <input type="hidden" name="__VIEWSTATE" value="VS123" />
+              <input type="hidden" name="__VIEWSTATEGENERATOR" value="3D8ACD26" />
+              <input type="hidden" name="__EVENTVALIDATION" value="EV456" />
+              <input type="submit" name="Button1" value="DOWNLOAD" id="Button1" />
+            </form>
+        """.trimIndent()
+        val fields = extractCoejuPostFields(html)
+        assertEquals("DOWNLOAD", fields?.get("Button1"))
+        assertEquals("VS123", fields?.get("__VIEWSTATE"))
+        assertEquals("3D8ACD26", fields?.get("__VIEWSTATEGENERATOR"))
+        assertEquals("EV456", fields?.get("__EVENTVALIDATION"))
+
+        val emptyHtml = """<form id="form1"><span id="lbldata"></span></form>"""
+        assertEquals(null, extractCoejuPostFields(emptyHtml))
     }
 
     @Test

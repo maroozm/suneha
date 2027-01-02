@@ -19,7 +19,7 @@ on:
         type: boolean
         default: false
       site:
-        description: "Optional site_key concurrency scope (e.g. jkssb, jkpsc)"
+        description: "Optional site_key concurrency scope (e.g. jkssb, jkpsc, ju)"
         type: string
         default: ""
       sources:

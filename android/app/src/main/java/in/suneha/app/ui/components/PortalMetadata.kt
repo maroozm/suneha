@@ -74,6 +74,12 @@ object PortalCatalog {
             fullName = "J&K Public Service Commission",
             domain = "jkpsc.nic.in",
         ),
+        "ju" to PortalDisplayInfo(
+            siteKey = "ju",
+            label = "JU",
+            fullName = "University of Jammu",
+            domain = "jammuuniversity.ac.in",
+        ),
     )
 
     fun resolvePortals(
@@ -94,7 +100,8 @@ object PortalCatalog {
                     when (key) {
                         FcmTopicManager.DEFAULT_SITE_KEY -> 0
                         "jkpsc" -> 1
-                        else -> 2
+                        "ju" -> 2
+                        else -> 3
                     }
                 }.thenBy { it },
             )
@@ -382,7 +389,7 @@ fun NoSubscribedWebsitesCard(
                 textAlign = TextAlign.Center,
             )
             Text(
-                text = "Subscribe to JKSSB, JKPSC, or other official websites in Settings to see notices and schedules.",
+                text = "Subscribe to JKSSB, JKPSC, JU, or other official websites in Settings to see notices and schedules.",
                 style = MaterialTheme.typography.bodySmall,
                 color = colors.secondaryInk,
                 textAlign = TextAlign.Center,

@@ -17,6 +17,7 @@ import {
   buildHeadFingerprint,
   buildWatcherFetchTarget,
   evaluateHeadChange,
+  extractCoejuDetParams,
   extractEffectiveContentLength,
   extractJkpscNidFromUrl,
   runHeadWatcher,
@@ -833,6 +834,126 @@ describe("multi-website and burst HEAD watcher", () => {
       ),
       1639214
     );
+  });
+
+  it("avoids flapping on chunked coeju.com HEAD responses and dispatches on new det.aspx IDs", async () => {
+    assert.deepEqual(
+      extractCoejuDetParams("https://www.coeju.com/det.aspx?type=1&id=14461"),
+      { type: 1, id: 14461 }
+    );
+    assert.deepEqual(
+      extractCoejuDetParams("https://www.coeju.com/det.aspx?type=2&id=5056"),
+      { type: 2, id: 5056 }
+    );
+    assert.equal(extractCoejuDetParams("https://www.coeju.com/onlinerrportal.pdf"), null);
+
+    const coejuSource = {
+      id: "ju_coe_exams",
+      site_key: "ju",
+      display_name: "University of Jammu — Controller of Examinations (COEJU)",
+      source_url: "https://www.coeju.com/",
+      last_modified_header: null,
+      last_etag: null,
+      last_content_length: null,
+      last_head_checked_at: "2027-01-01T10:00:00Z",
+      last_checked_at: "2027-01-01T10:00:00Z",
+      last_changed_at: "2027-01-01T10:00:00Z",
+      consecutive_failures: 0,
+      last_error: null,
+      enabled: 1,
+    };
+
+    const stateRows = new Map();
+    const db = createFakeDb({
+      all: async (sql) => {
+        if (sql.includes("FROM sources")) return { results: [coejuSource] };
+        if (sql.includes("FROM notices") && sql.includes("site_key = 'ju'")) {
+          return {
+            results: [
+              { official_url: "https://www.coeju.com/det.aspx?type=1&id=14461" },
+              { official_url: "https://www.coeju.com/det.aspx?type=2&id=5056" },
+            ],
+          };
+        }
+        return { results: [] };
+      },
+      first: async (sql, params) => {
+        if (sql.includes("FROM watcher_state")) return stateRows.get(params[0]) ?? null;
+        return null;
+      },
+      run: async (sql, params) => {
+        if (sql.includes("INSERT OR IGNORE INTO watcher_state")) {
+          const [key, updatedAt] = params;
+          if (!stateRows.has(key)) {
+            stateRows.set(key, {
+              key,
+              last_dispatched_at: null,
+              last_dispatch_reason: null,
+              last_dispatch_status: null,
+              updated_at: updatedAt,
+            });
+          }
+          return { success: true, meta: { changes: 1 } };
+        }
+        if (sql.includes("UPDATE watcher_state") && sql.includes("AND (")) {
+          const [nowIso, fingerprint, updatedAt, key] = params;
+          stateRows.set(key, {
+            key,
+            last_dispatched_at: nowIso,
+            last_dispatch_reason: fingerprint,
+            last_dispatch_status: null,
+            updated_at: updatedAt,
+          });
+          return { success: true, meta: { changes: 1 } };
+        }
+        return { success: true, meta: { changes: 1 } };
+      },
+    });
+
+    const originalFetch = globalThis.fetch;
+    const dispatchedBodies = [];
+    let publishedType1Id14462 = false;
+
+    globalThis.fetch = async (input, init) => {
+      const url = typeof input === "string" ? input : input.url;
+      if (url === "https://www.coeju.com/") {
+        return new Response(null, { status: 200 }); // chunked: no LM, ETag, or CL
+      }
+      if (url.includes("coeju.com/det.aspx")) {
+        if (publishedType1Id14462 && url.includes("type=1&id=14462")) {
+          return new Response('<form id="form1"><input id="Button1" value="DOWNLOAD" /></form>', {
+            status: 200,
+          });
+        }
+        return new Response('<form id="form1"><span id="lbldata"></span></form>', {
+          status: 200,
+        });
+      }
+      if (url.includes("api.github.com")) {
+        dispatchedBodies.push(JSON.parse(init.body));
+        return new Response(null, { status: 204 });
+      }
+      throw new Error(`Unexpected fetch URL: ${url}`);
+    };
+
+    try {
+      const env = { ...makeEnv(db), GITHUB_DISPATCH_TOKEN: "ghp_test" };
+      // Tick 1: chunked HEAD with no metadata and no new det.aspx IDs -> 0 dispatches!
+      await runHeadWatcher(env, "*/3 * * * *");
+      assert.equal(dispatchedBodies.length, 0);
+
+      // Tick 2: COEJU publishes type=1&id=14462 -> dispatches immediately for ju_coe_exams!
+      publishedType1Id14462 = true;
+      await runHeadWatcher(env, "*/3 * * * *");
+      assert.equal(dispatchedBodies.length, 1);
+      assert.deepEqual(dispatchedBodies[0].inputs, {
+        limit: "15",
+        site: "ju",
+        sources: "ju_coe_exams",
+      });
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
   });
 });
 
