@@ -28,6 +28,14 @@ class DesignSystemAndTitleTest {
             "Combined Competitive Mains Schedule",
             stripLeadingSitePrefix("jkpsc - Combined Competitive Mains Schedule", "JKPSC"),
         )
+        assertEquals(
+            "Govt Order 475-JK(HE): Transfers of Assistant Professors",
+            stripLeadingSitePrefix("JKHED: Govt Order 475-JK(HE): Transfers of Assistant Professors", "jkhed"),
+        )
+        assertEquals(
+            "Govt Order 557-JK(Edu): Delegation of DDO Powers",
+            stripLeadingSitePrefix("JKSED Govt Order 557-JK(Edu): Delegation of DDO Powers", "jksed"),
+        )
         // Preserve natural English sentences where site_key is the grammatical subject
         assertEquals(
             "JKSSB has postponed the OMR examination",
@@ -64,7 +72,7 @@ class DesignSystemAndTitleTest {
     }
 
     @Test
-    fun portalCatalogPrioritizesJkssbAndJkpscAndResolvesFuturePortals() {
+    fun portalCatalogPrioritizesOfficialPortalsAndResolvesFuturePortals() {
         val portals = PortalCatalog.resolvePortals(
             sources = listOf(
                 OfficialSource(
@@ -75,11 +83,15 @@ class DesignSystemAndTitleTest {
                 ),
             ),
         )
-        assertEquals(listOf("jkssb", "jkpsc", "ku"), portals.map { it.siteKey })
+        assertEquals(listOf("jkssb", "jkpsc", "jkhed", "jksed", "ku"), portals.map { it.siteKey })
         assertEquals("jkssb.nic.in", portals[0].domain)
         assertEquals("jkpsc.nic.in", portals[1].domain)
-        assertEquals("kashmiruniversity.net", portals[2].domain)
-        assertEquals("Kashmir University", portals[2].fullName)
+        assertEquals("highereducation.jk.gov.in", portals[2].domain)
+        assertEquals("J&K Higher Education Department", portals[2].fullName)
+        assertEquals("schooleducation.jk.gov.in", portals[3].domain)
+        assertEquals("J&K School Education Department", portals[3].fullName)
+        assertEquals("kashmiruniversity.net", portals[4].domain)
+        assertEquals("Kashmir University", portals[4].fullName)
     }
 
     @Test

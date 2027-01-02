@@ -102,8 +102,9 @@ def run_dry_run(
                     limit + 50,
                     800 if since_date else 0,
                 )
-            logger.info("Fetching %s (%s)...", adapter.source_id, adapter.url)
-            page = fetch_page(http, adapter.url)
+            live_url = adapter.resolve_live_url(http)
+            logger.info("Fetching %s (%s)...", adapter.source_id, live_url)
+            page = fetch_page(http, live_url)
             assert page.html is not None
             items = adapter.parse(page.html)
             items = adapter.enrich_and_discover(
@@ -269,14 +270,18 @@ def run_sync(
                 started_at = datetime.now(UTC).isoformat().replace("+00:00", "Z")
                 try:
                     state = api.get_source_state(adapter.source_id)
+                    live_url = adapter.resolve_live_url(http)
+                    url_rolled_over = live_url != adapter.url
                     try:
                         page = fetch_page(
                             http,
-                            adapter.url,
+                            live_url,
                             last_modified=None
-                            if ignore_conditional_headers
+                            if (ignore_conditional_headers or url_rolled_over)
                             else state.last_modified_header,
-                            etag=None if ignore_conditional_headers else state.last_etag,
+                            etag=None
+                            if (ignore_conditional_headers or url_rolled_over)
+                            else state.last_etag,
                             retries=1 if unproxied_gh_geofence else 3,
                         )
                     except RuntimeError as fetch_exc:

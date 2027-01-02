@@ -19,6 +19,7 @@ from suneha_scraper.summarizer import (
     BatchNoticeSummaryResponse,
     GeminiSummarizer,
     rank_gemini_flash_models,
+    should_trim_for_privacy,
     strip_leading_site_prefix,
 )
 
@@ -435,3 +436,51 @@ def test_strip_leading_site_prefix_and_prompt_rules(monkeypatch: pytest.MonkeyPa
     summary, used_model = results[notice.id]
     assert used_model == "gemini-3.5-flash-lite"
     assert summary.notification_title == "Final Selection List: Stock Assistant"
+
+
+def test_strict_pii_rule_and_roster_order_cover_page_trimming(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    assert "STRICT PRIVACY / NO PERSONAL INFO RULE" in SYSTEM_PROMPT
+    assert "STRICT PRIVACY / NO PERSONAL INFO RULE" in METADATA_BATCH_SYSTEM_PROMPT
+
+    assert (
+        strip_leading_site_prefix(
+            "JKHED: Govt Order 475-JK(HE): Transfers of Assistant Professors", "jkhed"
+        )
+        == "Govt Order 475-JK(HE): Transfers of Assistant Professors"
+    )
+    assert (
+        strip_leading_site_prefix(
+            "JKSED - Govt Order 557-JK(Edu): Delegation of DDO Powers", "jksed"
+        )
+        == "Govt Order 557-JK(Edu): Delegation of DDO Powers"
+    )
+
+    transfer_order = ScrapedNotice(
+        id="jkhed-transfer-475",
+        site_key="jkhed",
+        source_id="jkhed_orders",
+        official_url="https://highereducation.jk.gov.in/pdf/475_JKHE_2026.pdf",
+        raw_title="Transfers and Postings of Associate/Assistant Professors (English) Dated 21-12-2026",
+        hint_category="general",
+        hint_date="2026-12-21",
+    )
+    policy_order = ScrapedNotice(
+        id="jksed-ddo-557",
+        site_key="jksed",
+        source_id="jksed_orders",
+        official_url="https://schooleducation.jk.gov.in/pdf/Gorder26/Gorder557.pdf",
+        raw_title="Government Order No.557-JK(Edu)of 2026: Delegation of Drawing and Disbursing Powers.",
+        hint_category="general",
+        hint_date="2026-12-31",
+    )
+    assert should_trim_for_privacy(transfer_order) is True
+    assert should_trim_for_privacy(policy_order) is False
+
+    # Multi-page general transfer order must be trimmed to 3 cover pages before calling Gemini
+    six_page_pdf = inspect_pdf(_make_pdf_bytes(6))
+    summarizer, generate_mock, _ = _mock_summarizer(monkeypatch, "general")
+    summarizer.summarize(transfer_order, six_page_pdf)
+    sent_pdf = generate_mock.call_args.kwargs["contents"][0].inline_data.data
+    assert len(PdfReader(io.BytesIO(sent_pdf)).pages) == PII_COVER_PAGE_LIMIT

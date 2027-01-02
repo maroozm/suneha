@@ -186,6 +186,8 @@ export function createRelayHandler({
     if (ifMod) upstreamReqHeaders["If-Modified-Since"] = ifMod;
     const ifNone = request.headers.get("if-none-match");
     if (ifNone) upstreamReqHeaders["If-None-Match"] = ifNone;
+    const rangeHdr = request.headers.get("range");
+    if (rangeHdr) upstreamReqHeaders["Range"] = rangeHdr;
 
     try {
       const { res: upstreamRes, finalUrl } = await fetchUpstreamIPv4(
@@ -206,6 +208,7 @@ export function createRelayHandler({
         "content-type",
         "content-disposition",
         "content-length",
+        "content-range",
         "last-modified",
         "etag",
         "accept-ranges",

@@ -16,6 +16,10 @@ class SourceAdapter(ABC):
     max_scan_items: int = 40
     requires_indian_ip: bool = False
 
+    def resolve_live_url(self, http: httpx.Client) -> str:
+        """Return the live listing URL to fetch (allows year-rollover feeds to follow nav links)."""
+        return self.url
+
     @abstractmethod
     def parse(self, html: str) -> list[ScrapedNotice]:
         """Parse fetched HTML and return notices in newest-first order."""

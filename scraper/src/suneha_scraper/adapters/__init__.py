@@ -3,7 +3,14 @@ from __future__ import annotations
 import logging
 
 from suneha_scraper.adapters.base import SourceAdapter
+from suneha_scraper.adapters.jkhed import JkhedNotificationsAdapter, JkhedOrdersAdapter
 from suneha_scraper.adapters.jkpsc import JkpscHomepageAdapter
+from suneha_scraper.adapters.jksed import (
+    JksedCircularsAdapter,
+    JksedHomeFlashAdapter,
+    JksedNotificationsAdapter,
+    JksedOrdersAdapter,
+)
 from suneha_scraper.adapters.jkssb import JkssbAdvertisementsAdapter, JkssbWhatsNewAdapter
 
 logger = logging.getLogger(__name__)
@@ -12,6 +19,12 @@ ADAPTER_REGISTRY: dict[str, type[SourceAdapter]] = {
     JkssbWhatsNewAdapter.source_id: JkssbWhatsNewAdapter,
     JkssbAdvertisementsAdapter.source_id: JkssbAdvertisementsAdapter,
     JkpscHomepageAdapter.source_id: JkpscHomepageAdapter,
+    JkhedNotificationsAdapter.source_id: JkhedNotificationsAdapter,
+    JkhedOrdersAdapter.source_id: JkhedOrdersAdapter,
+    JksedOrdersAdapter.source_id: JksedOrdersAdapter,
+    JksedNotificationsAdapter.source_id: JksedNotificationsAdapter,
+    JksedCircularsAdapter.source_id: JksedCircularsAdapter,
+    JksedHomeFlashAdapter.source_id: JksedHomeFlashAdapter,
 }
 
 

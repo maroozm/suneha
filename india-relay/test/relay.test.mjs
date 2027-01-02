@@ -84,12 +84,18 @@ describe("india-relay IPv4 HEAD and streaming GET", () => {
   it("forces family:4 IPv4, preserves X-Upstream-Content-Length on HEAD, and streams PDFs on GET", async () => {
     const seenOptions = [];
     const fakeReqImpl = makeFakeRequestImpl((url, options) => {
-      seenOptions.push({ url: url.toString(), family: options.family, method: options.method });
+      seenOptions.push({
+        url: url.toString(),
+        family: options.family,
+        method: options.method,
+        headers: options.headers,
+      });
       const stream = new PassThrough();
-      stream.statusCode = 200;
+      stream.statusCode = options.headers?.Range ? 206 : 200;
       stream.headers = {
         "content-type": "application/pdf",
-        "content-length": "1639214",
+        "content-length": options.headers?.Range ? "16" : "1639214",
+        ...(options.headers?.Range ? { "content-range": "bytes 0-15/1639214" } : {}),
         "content-disposition":
           "attachment;filename=Assistant Professor Deficiency Notice 08_12_2026.pdf",
       };

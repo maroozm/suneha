@@ -74,6 +74,18 @@ object PortalCatalog {
             fullName = "J&K Public Service Commission",
             domain = "jkpsc.nic.in",
         ),
+        "jkhed" to PortalDisplayInfo(
+            siteKey = "jkhed",
+            label = "JKHED",
+            fullName = "J&K Higher Education Department",
+            domain = "highereducation.jk.gov.in",
+        ),
+        "jksed" to PortalDisplayInfo(
+            siteKey = "jksed",
+            label = "JKSED",
+            fullName = "J&K School Education Department",
+            domain = "schooleducation.jk.gov.in",
+        ),
     )
 
     fun resolvePortals(
@@ -94,7 +106,9 @@ object PortalCatalog {
                     when (key) {
                         FcmTopicManager.DEFAULT_SITE_KEY -> 0
                         "jkpsc" -> 1
-                        else -> 2
+                        "jkhed" -> 2
+                        "jksed" -> 3
+                        else -> 4
                     }
                 }.thenBy { it },
             )

@@ -90,7 +90,7 @@ class IndiaRelayTransport(httpx.BaseTransport):
             "Authorization": f"Bearer {self._relay_key}",
             "User-Agent": request.headers.get("User-Agent", USER_AGENT),
         }
-        for hdr in ("If-Modified-Since", "If-None-Match", "Cache-Control"):
+        for hdr in ("If-Modified-Since", "If-None-Match", "Cache-Control", "Range"):
             val = request.headers.get(hdr)
             if val:
                 fwd_headers[hdr] = val
@@ -233,14 +233,33 @@ def fetch_page(
     raise RuntimeError(f"Failed to fetch {url} after {retries} attempts: {last_exc}") from last_exc
 
 
+def _parse_total_from_content_range(raw: str | None) -> int | None:
+    if not raw or "/" not in raw:
+        return None
+    tail = raw.rsplit("/", 1)[-1].strip()
+    return int(tail) if tail.isdigit() else None
+
+
 def head_pdf_metadata(client: httpx.Client, url: str) -> tuple[str | None, int | None]:
-    """Lightweight HEAD check to detect silent PDF overwrites without re-downloading."""
+    """Lightweight HEAD check (with direct 16-byte Range GET for HEAD-blocking WAFs)."""
+    is_head_blocked_portal = "highereducation.jk.gov.in" in url.lower()
     try:
-        resp = client.head(url)
-        if resp.status_code == 200:
-            lm = resp.headers.get("Last-Modified")
-            cl = resp.headers.get("Content-Length")
-            return lm, int(cl) if cl and cl.isdigit() else None
+        status = 405
+        if not is_head_blocked_portal:
+            resp = client.head(url)
+            status = resp.status_code
+            if status == 200:
+                lm = resp.headers.get("Last-Modified")
+                cl = resp.headers.get("Content-Length")
+                return lm, int(cl) if cl and cl.isdigit() else None
+        if status in (404, 405, 501):
+            with client.stream("GET", url, headers={"Range": "bytes=0-15"}) as get_resp:
+                if get_resp.status_code in (200, 206):
+                    lm = get_resp.headers.get("Last-Modified")
+                    total = _parse_total_from_content_range(
+                        get_resp.headers.get("Content-Range")
+                    ) or _parse_content_length(get_resp.headers.get("Content-Length"))
+                    return lm, total
     except httpx.HTTPError:
         pass
     return None, None
@@ -254,13 +273,21 @@ def _probe_pdf_once(client: httpx.Client, url: str, site_key: str) -> LivenessSt
     is_jkpsc_downloader = (
         site_key.strip().lower() == "jkpsc" or "downloader1.ashx" in url.lower()
     )
+    is_head_blocked_portal = (
+        site_key.strip().lower() == "jkhed" or "highereducation.jk.gov.in" in url.lower()
+    )
     try:
-        resp = client.head(url)
-        status = resp.status_code
+        status = 405
+        resp = None
+        if not is_head_blocked_portal:
+            resp = client.head(url)
+            status = resp.status_code
 
         if status in (404, 410):
             return "missing"
 
+        # Fallback for servers/WAFs that reject HEAD (e.g. 405/501, or JKHED where status=405 above):
+        # read only the first 16 bytes via Range GET.
         if status in (405, 501):
             # Fallback for servers that reject HEAD: read only the first 16 bytes.
             with client.stream("GET", url, headers={"Range": "bytes=0-15"}) as get_resp:
@@ -290,6 +317,7 @@ def _probe_pdf_once(client: httpx.Client, url: str, site_key: str) -> LivenessSt
         if status != 200:
             return "error"
 
+        assert resp is not None
         ct = (resp.headers.get("Content-Type") or "").lower()
         cd = (resp.headers.get("Content-Disposition") or "").lower()
         cl = _parse_content_length(resp.headers.get("Content-Length"))

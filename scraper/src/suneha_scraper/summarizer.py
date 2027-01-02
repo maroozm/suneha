@@ -51,19 +51,38 @@ _VERSION_RE = re.compile(r"^gemini-(\d+)(?:\.(\d+))?(?:\.(\d+))?-", re.IGNORECAS
 PII_SENSITIVE_CATEGORIES: frozenset[str] = frozenset(
     {"selection_list", "waiting_list", "dv_notice", "result"}
 )
+_PII_SENSITIVE_TITLE_KEYWORDS: tuple[str, ...] = (
+    "transfer",
+    "posting",
+    "seniority",
+    "retirement",
+    "promotion",
+    "placement",
+    "regularization",
+    "regularisation",
+    "verification",
+    "antecedent",
+    "appointment",
+    "compassionate",
+    "sanction of",
+    "deputation",
+    "inquiry",
+    "departmental action",
+)
 PII_COVER_PAGE_LIMIT = 3
 
 MAX_FAILOVER_ATTEMPTS = 4
 
-SYSTEM_PROMPT = """You extract structured, accurate metadata from official Indian/J&K government recruitment & exam PDFs (such as JKSSB advertisements, selection lists, exam postponements, DV notices, answer keys, and date extensions).
+SYSTEM_PROMPT = """You extract structured, accurate metadata from official Indian/J&K government recruitment, education & administrative PDFs (such as JKSSB, JKPSC, Higher Education, and School Education advertisements, government orders, circulars, selection lists, exam updates, DV notices, answer keys, and date extensions).
 
 Rules:
 1. Be strictly factual. NEVER invent dates, post counts, fees, or qualifications not stated in the document. If a field is not present, return null (or empty list).
 2. Read the PDF visually if scanned — fix obvious OCR artifacts (e.g., handwritten dates or mangled '@' in emails), while staying 100% faithful to the actual document.
 3. All dates (`issued_date`, `apply_start_date`, `apply_end_date`, `event_date`) MUST be in strict `YYYY-MM-DD` format or null. Use `event_date` only for a scheduled exam start date, Document Verification (DV) start date, or key event date (never copy `issued_date` or `apply_end_date` into it).
-4. Keep `notification_title` under 65 characters and immediately informative. Do NOT start `notification_title` with the portal/board name (such as "JKSSB"), because the app displays the portal as a separate source tag badge (e.g. "Advt 17/2026: 187 Police Constable Posts" or "Final Selection List: 292 JE Electrical").
-5. Keep `one_line_summary` under 180 characters, packing the highest-value facts for a student's phone notification (posts, dept/qualification, key deadline or action).
+4. Keep `notification_title` under 65 characters and immediately informative. Do NOT start `notification_title` with the portal/board name (such as "JKSSB", "JKPSC", "JKHED", or "JKSED"), because the app displays the portal as a separate source tag badge (e.g. "Advt 17/2026: 187 Police Constable Posts" or "Govt Order 475-JK(HE): Transfers of Assistant Professors").
+5. Keep `one_line_summary` under 180 characters, packing the highest-value facts for a student's or faculty member's phone notification (posts/subject, dept/discipline, key deadline or action).
 6. For `highlights`, provide 3 to 6 concise, scannable bullet strings.
+7. STRICT PRIVACY / NO PERSONAL INFO RULE: NEVER include personal information of individuals (candidate/employee/officer names, parentage S/o D/o W/o, residential addresses R/o, roll numbers, application numbers, dates of birth, mobile numbers, personal email addresses, or employee/CPIS IDs) in `notification_title`, `one_line_summary`, `detailed_summary`, or `highlights` — EXCEPT when an individual's name is already explicitly written in the public `Raw website link text` (notice title) itself, in which case you may mention ONLY that name as written in the title and MUST still omit parentage, residential address, DOB, roll/employee IDs, phone numbers, and any other names from inside the PDF. For transfer/seniority/retirement/selection orders covering multiple people, summarize the order number, post/discipline, count of officers/candidates (if clear), and action without naming individuals.
 """
 
 
@@ -164,19 +183,23 @@ def _is_model_failover_error(exc: Exception) -> bool:
 
 
 def should_trim_for_privacy(notice: ScrapedNotice) -> bool:
-    """Return True if the notice likely contains candidate roster tables."""
-    return notice.hint_category in PII_SENSITIVE_CATEGORIES
+    """Return True if the notice likely contains candidate/employee personal roster tables."""
+    if notice.hint_category in PII_SENSITIVE_CATEGORIES:
+        return True
+    lower_title = notice.raw_title.lower()
+    return any(kw in lower_title for kw in _PII_SENSITIVE_TITLE_KEYWORDS)
 
 
-METADATA_BATCH_SYSTEM_PROMPT = """You extract structured, accurate metadata from official Indian/J&K government recruitment & exam notice titles and filenames (such as JKSSB advertisements, selection lists, waiting lists, exam updates, admit cards, answer keys, DV notices, syllabi, results, and date extensions).
+METADATA_BATCH_SYSTEM_PROMPT = """You extract structured, accurate metadata from official Indian/J&K government recruitment, education & administrative notice titles and filenames (such as JKSSB, JKPSC, Higher Education, and School Education advertisements, government orders, circulars, selection lists, waiting lists, exam updates, admit cards, answer keys, DV notices, syllabi, results, and date extensions).
 
 Rules:
 1. Be strictly factual based ONLY on each notice's raw title, filename, and hint date. NEVER invent apply dates, fees, or post counts not stated in the title. Leave unknown optional fields as null (or empty list).
 2. Return an item for EVERY `notice_id` passed in the batch, preserving exact `notice_id` strings.
 3. Keep `issued_date` (and `event_date` if an explicit exam/DV date is stated in the title) in strict `YYYY-MM-DD` format (use the provided `hint_date` for `issued_date` unless a clearly different issuance date is stated).
-4. Keep `notification_title` under 65 characters and immediately informative. Do NOT start `notification_title` with the portal/board name (such as "JKSSB"), because the app displays the portal as a separate source tag badge (e.g. "Final Selection List: Electrician (Information Dept)" or "Provisional Answer Key: Field Assistant").
-5. Keep `one_line_summary` under 180 characters, packing the highest-value facts (action, post name, department/cadre, referenced advt number).
-6. Provide 2 to 4 concise factual `highlights` strings and a clean 1-3 sentence `detailed_summary` reminding students to open the official portal PDF link for full details.
+4. Keep `notification_title` under 65 characters and immediately informative. Do NOT start `notification_title` with the portal/board name (such as "JKSSB", "JKPSC", "JKHED", or "JKSED"), because the app displays the portal as a separate source tag badge (e.g. "Final Selection List: Electrician (Information Dept)" or "Govt Order 551-JK(Edu): Final Seniority List (Mathematics)").
+5. Keep `one_line_summary` under 180 characters, packing the highest-value facts (action, post/discipline, department/cadre, referenced order or advt number).
+6. Provide 2 to 4 concise factual `highlights` strings and a clean 1-3 sentence `detailed_summary` reminding readers to open the official portal PDF link for full details.
+7. STRICT PRIVACY / NO PERSONAL INFO RULE: NEVER include parentage (S/o, D/o, W/o), residential addresses (R/o), dates of birth, roll numbers, mobile/email, or employee IDs; mention an individual's name ONLY if that exact name is explicitly written in the public `raw_title` itself.
 """
 
 
