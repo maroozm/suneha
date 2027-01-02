@@ -40,6 +40,7 @@ class SourceSyncState:
     last_modified_header: str | None
     last_etag: str | None
     known_by_id: dict[str, KnownNoticeState]
+    enabled: bool = True
 
 
 class SunehaApiClient:
@@ -75,12 +76,14 @@ class SunehaApiClient:
                 ai_summarized=bool(row.get("ai_summarized")),
                 removed_at=row.get("removed_at"),
             )
+        raw_enabled = src.get("enabled")
         return SourceSyncState(
             source_id=src["id"],
             site_key=src["site_key"],
             last_modified_header=src.get("last_modified_header"),
             last_etag=src.get("last_etag"),
             known_by_id=known,
+            enabled=True if raw_enabled is None else bool(raw_enabled),
         )
 
     def upload_pdf(
