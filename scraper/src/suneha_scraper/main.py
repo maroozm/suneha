@@ -269,6 +269,12 @@ def run_sync(
                 started_at = datetime.now(UTC).isoformat().replace("+00:00", "Z")
                 try:
                     state = api.get_source_state(adapter.source_id)
+                    if not source_ids and not state.enabled:
+                        logger.info(
+                            "%s: disabled in D1 (enabled=0) — skipping scheduled sync.",
+                            adapter.source_id,
+                        )
+                        continue
                     try:
                         page = fetch_page(
                             http,
@@ -383,8 +389,10 @@ def run_sync(
                         )
 
                         if existing is not None and not needs_resummarize:
-                            # Only check the top 10 existing items for silent PDF overwrites
-                            if idx >= 10:
+                            # Only check the top 10 existing items for silent PDF overwrites,
+                            # and only when a prior PDF Last-Modified baseline was recorded
+                            # (avoids re-downloading backfilled or 14-day R2-pruned notices).
+                            if idx >= 10 or not existing.pdf_last_modified:
                                 continue
                             remote_lm, _ = head_pdf_metadata(http, item.official_url)
                             if not remote_lm or remote_lm == existing.pdf_last_modified:
