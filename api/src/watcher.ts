@@ -13,11 +13,7 @@ export const DEFAULT_DISPATCH_LIMIT = "15";
 // require a real HTML row delta (>= 120 bytes) before treating homepage Content-Length alone as changed.
 export const DYNAMIC_CONTENT_LENGTH_MIN_DELTA = 120;
 export const JKPSC_LOOKAHEAD_STEPS = 4;
-export const INDIA_GEOFENCED_SITES: ReadonlySet<string> = new Set([
-  "jkpsc",
-  "jkhed",
-  "jksed",
-]);
+export const INDIA_GEOFENCED_SITES: ReadonlySet<string> = new Set(["jkpsc"]);
 // Some .jk.gov.in IIS/WAF setups (e.g. highereducation.jk.gov.in) reject HTTP HEAD with 404
 // while responding 206 Partial Content with full Last-Modified/ETag/Content-Range on a 16-byte Range GET.
 export const RANGE_GET_SITES: ReadonlySet<string> = new Set(["jkhed"]);

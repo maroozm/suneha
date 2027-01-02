@@ -30,8 +30,8 @@ def test_resolve_effective_pdf_cutoff_combines_floor_and_rolling_window() -> Non
 def test_site_requires_indian_ip_uses_registered_adapters() -> None:
     assert site_requires_indian_ip("jkpsc") is True
     assert site_requires_indian_ip("JKPSC") is True
-    assert site_requires_indian_ip("jkhed") is True
-    assert site_requires_indian_ip("jksed") is True
+    assert site_requires_indian_ip("jkhed") is False
+    assert site_requires_indian_ip("jksed") is False
     assert site_requires_indian_ip("jkssb") is False
     assert site_requires_indian_ip("unknown_org") is False
 

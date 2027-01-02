@@ -259,7 +259,7 @@ class _JkhedHtmlAdapter(SourceAdapter):
     """
 
     site_key = "jkhed"
-    requires_indian_ip = True
+    requires_indian_ip = False
     default_category: NoticeCategory = "general"
 
     def parse(self, html: str) -> list[ScrapedNotice]:
