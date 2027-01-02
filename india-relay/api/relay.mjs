@@ -1,12 +1,16 @@
 import crypto from "node:crypto";
+import dns from "node:dns";
 import https from "node:https";
+import net from "node:net";
 import { Readable } from "node:stream";
 import tls from "node:tls";
 
 const RELAY_USER_AGENT =
   "SunehaBot/0.1 (+https://github.com/maroozm/suneha; educational notice aggregator)";
-const UPSTREAM_TIMEOUT_MS = 25_000;
+const UPSTREAM_ATTEMPT_TIMEOUT_MS = 14_000;
+const MAX_UPSTREAM_ATTEMPTS = 2;
 const MAX_REDIRECTS = 5;
+const DNS_CACHE_TTL_MS = 5 * 60 * 1000;
 
 // ISRG Root X1 cross-signed Let's Encrypt Root YR intermediate required by .nic.in portals
 const ROOT_YR_BY_X1_PEM = `-----BEGIN CERTIFICATE-----
@@ -55,6 +59,8 @@ const ALLOWED_SUFFIXES = [
 ];
 const ALLOWED_EXACT_OR_SUBDOMAINS = ["kashmiruniversity.net"];
 
+const ipv4Cache = new Map();
+
 export function isAllowedOfficialHost(rawHostname) {
   if (typeof rawHostname !== "string") return false;
   const host = rawHostname.trim().toLowerCase().replace(/\.$/, "");
@@ -78,25 +84,128 @@ export function constantTimeTokenEqual(a, b) {
   return crypto.timingSafeEqual(digestA, digestB);
 }
 
-function requestOnceIPv4(targetUrl, method, headers, requestImpl = https.request) {
+async function resolveViaDohJson(endpointUrl, hostname) {
+  const url = `${endpointUrl}?name=${encodeURIComponent(hostname)}&type=A`;
+  const resp = await fetch(url, {
+    headers: { Accept: "application/dns-json" },
+    signal: AbortSignal.timeout(3500),
+  });
+  if (!resp.ok) {
+    throw new Error(`DoH HTTP ${resp.status}`);
+  }
+  const data = await resp.json();
+  const answers = Array.isArray(data?.Answer) ? data.Answer : [];
+  for (const ans of answers) {
+    if (ans?.type === 1 && typeof ans.data === "string" && net.isIPv4(ans.data.trim())) {
+      return ans.data.trim();
+    }
+  }
+  throw new Error(`No IPv4 A record in DoH response for ${hostname}`);
+}
+
+async function resolveViaPublicUdp(servers, hostname) {
+  const resolver = new dns.promises.Resolver({ timeout: 2500, tries: 1 });
+  resolver.setServers(servers);
+  const addrs = await resolver.resolve4(hostname);
+  const first = addrs.find((ip) => net.isIPv4(ip));
+  if (!first) {
+    throw new Error(`No IPv4 from UDP resolver for ${hostname}`);
+  }
+  return first;
+}
+
+/**
+ * Resolves an official Indian hostname to an IPv4 address quickly from Mumbai (`bom1`).
+ *
+ * Some state nameservers (e.g. `ns3.jk.gov.in` dead while `ns1/ns2.jk.gov.in` are India-only)
+ * cause AWS Lambda's default `/etc/resolv.conf` (`timeout:5 attempts:2`) to stall for 10.0s.
+ * Racing Cloudflare/Google Mumbai DoH + UDP + system DNS resolves `*.jk.gov.in` in <50ms.
+ */
+export async function resolveOfficialHostIPv4(hostname) {
+  const key = hostname.trim().toLowerCase();
+  const cached = ipv4Cache.get(key);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.ip;
+  }
+
+  const ip = await Promise.any([
+    resolveViaDohJson("https://1.1.1.1/dns-query", key),
+    resolveViaDohJson("https://dns.google/resolve", key),
+    resolveViaPublicUdp(["1.1.1.1", "8.8.8.8"], key),
+    dns.promises.lookup(key, { family: 4 }).then((r) => r.address),
+  ]);
+
+  ipv4Cache.set(key, { ip, expiresAt: Date.now() + DNS_CACHE_TTL_MS });
+  return ip;
+}
+
+function singleRequestIPv4(
+  targetUrl,
+  method,
+  headers,
+  resolvedIp,
+  timeoutMs,
+  requestImpl = https.request
+) {
   return new Promise((resolve, reject) => {
-    const req = requestImpl(
-      targetUrl,
-      {
-        method,
-        family: 4,
-        ca: CA_BUNDLE,
-        headers,
-        timeout: UPSTREAM_TIMEOUT_MS,
-      },
-      (res) => resolve(res)
-    );
+    const opts = {
+      method,
+      family: 4,
+      servername: targetUrl.hostname,
+      ca: CA_BUNDLE,
+      headers,
+      timeout: timeoutMs,
+    };
+    if (resolvedIp) {
+      opts.lookup = (_hostname, lookupOpts, cb) => {
+        if (typeof lookupOpts === "function") {
+          lookupOpts(null, resolvedIp, 4);
+        } else if (lookupOpts && lookupOpts.all) {
+          cb(null, [{ address: resolvedIp, family: 4 }]);
+        } else {
+          cb(null, resolvedIp, 4);
+        }
+      };
+    }
+
+    const req = requestImpl(targetUrl, opts, (res) => resolve(res));
     req.on("timeout", () => {
-      req.destroy(new Error(`Upstream timeout after ${UPSTREAM_TIMEOUT_MS}ms`));
+      req.destroy(new Error(`Upstream timeout after ${timeoutMs}ms`));
     });
     req.on("error", reject);
     req.end();
   });
+}
+
+async function requestOnceIPv4(targetUrl, method, headers, requestImpl = https.request) {
+  let resolvedIp = null;
+  if (requestImpl === https.request) {
+    try {
+      resolvedIp = await resolveOfficialHostIPv4(targetUrl.hostname);
+    } catch {
+      resolvedIp = null;
+    }
+  }
+
+  let lastErr;
+  for (let attempt = 1; attempt <= MAX_UPSTREAM_ATTEMPTS; attempt++) {
+    try {
+      return await singleRequestIPv4(
+        targetUrl,
+        method,
+        headers,
+        resolvedIp,
+        UPSTREAM_ATTEMPT_TIMEOUT_MS,
+        requestImpl
+      );
+    } catch (err) {
+      lastErr = err;
+      if (attempt === MAX_UPSTREAM_ATTEMPTS || requestImpl !== https.request) {
+        throw err;
+      }
+    }
+  }
+  throw lastErr;
 }
 
 export async function fetchUpstreamIPv4(
@@ -235,6 +344,15 @@ export function createRelayHandler({
       });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
+      console.error(
+        JSON.stringify({
+          event: "relay_upstream_error",
+          target: parsedTarget.origin + parsedTarget.pathname,
+          method: request.method,
+          error: message,
+          region,
+        })
+      );
       return Response.json(
         { error: "Upstream fetch failed", detail: message, region },
         { status: 502 }

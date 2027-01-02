@@ -840,7 +840,7 @@ describe("multi-website and burst HEAD watcher", () => {
       66357
     );
 
-    // Verify JKHED and JKSED connect directly (avoiding AWS Mumbai block on 164.100.223.164)
+    // Verify JKHED and JKSED both route through the Mumbai relay
     for (const [siteKey, targetUrl] of [
       ["jkhed", "https://highereducation.jk.gov.in/order.html"],
       ["jksed", "https://schooleducation.jk.gov.in/gOrder2026.html"],
@@ -854,8 +854,8 @@ describe("multi-website and burst HEAD watcher", () => {
           INDIA_RELAY_KEY: "mumbai-secret",
         }
       );
-      assert.equal(target.fetchUrl, targetUrl);
-      assert.equal(target.headers.Authorization, undefined);
+      assert.ok(target.fetchUrl.startsWith("https://suneha-india-relay.vercel.app/api/relay?url="));
+      assert.equal(target.headers.Authorization, "Bearer mumbai-secret");
     }
   });
 
@@ -918,7 +918,7 @@ describe("multi-website and burst HEAD watcher", () => {
 
     globalThis.fetch = async (input, init) => {
       const url = typeof input === "string" ? input : input.url;
-      if (url === "https://highereducation.jk.gov.in/order.html") {
+      if (url.includes("suneha-india-relay")) {
         seenProbes.push({ url, method: init?.method, headers: init?.headers });
         return new Response("0123456789abcdef", {
           status: 206,

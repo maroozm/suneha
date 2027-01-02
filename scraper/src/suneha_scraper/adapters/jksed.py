@@ -209,7 +209,7 @@ class JksedOrdersAdapter(SourceAdapter):
     site_key = "jksed"
     url = JKSED_ORDERS_2026_URL
     max_scan_items = 60
-    requires_indian_ip = False
+    requires_indian_ip = True
 
     def resolve_live_url(self, http: httpx.Client) -> str:
         """Inspect `header.html` so a new year's `gOrder2027.html` link is picked up automatically."""
@@ -337,7 +337,7 @@ class _JksedListAdapter(SourceAdapter):
     """Shared parser & HTTP HEAD date enricher for JKSED notification, circular, and home flash feeds."""
 
     site_key = "jksed"
-    requires_indian_ip = False
+    requires_indian_ip = True
     default_category: NoticeCategory = "general"
 
     def parse(self, html: str) -> list[ScrapedNotice]:

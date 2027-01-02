@@ -24,9 +24,9 @@ from suneha_scraper.adapters.jksed import (
 from suneha_scraper.adapters.jkssb import filter_notices_since
 
 
-def test_registry_registers_jkhed_and_jksed_adapters() -> None:
-    assert site_requires_indian_ip("jkhed") is False
-    assert site_requires_indian_ip("jksed") is False
+def test_registry_registers_jkhed_and_jksed_as_india_geofenced() -> None:
+    assert site_requires_indian_ip("jkhed") is True
+    assert site_requires_indian_ip("jksed") is True
     adapters = get_adapters(
         [
             "jkhed_notifications",
