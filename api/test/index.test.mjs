@@ -833,6 +833,130 @@ describe("multi-website and burst HEAD watcher", () => {
       ),
       1639214
     );
+    assert.equal(
+      extractEffectiveContentLength(
+        new Headers({ "content-length": "16", "content-range": "bytes 0-15/66357" })
+      ),
+      66357
+    );
+
+    // Verify JKHED and JKSED both route through the Mumbai relay
+    for (const [siteKey, targetUrl] of [
+      ["jkhed", "https://highereducation.jk.gov.in/order.html"],
+      ["jksed", "https://schooleducation.jk.gov.in/gOrder2026.html"],
+    ]) {
+      const target = buildWatcherFetchTarget(
+        targetUrl,
+        siteKey,
+        { "User-Agent": "SunehaBot" },
+        {
+          INDIA_RELAY_URL: "https://suneha-india-relay.vercel.app/api/relay",
+          INDIA_RELAY_KEY: "mumbai-secret",
+        }
+      );
+      assert.ok(target.fetchUrl.startsWith("https://suneha-india-relay.vercel.app/api/relay?url="));
+      assert.equal(target.headers.Authorization, "Bearer mumbai-secret");
+    }
+  });
+
+  it("uses 16-byte Range GET (206) for HEAD-blocking JKHED sources through the watcher", async () => {
+    const jkhedSource = {
+      id: "jkhed_orders",
+      site_key: "jkhed",
+      display_name: "JKHED — Government Orders",
+      source_url: "https://highereducation.jk.gov.in/order.html",
+      last_modified_header: "Sun, 20 Dec 2026 10:00:00 GMT",
+      last_etag: '"old-etag"',
+      last_content_length: 1070000,
+      last_head_checked_at: null,
+      last_checked_at: null,
+      last_changed_at: null,
+      consecutive_failures: 0,
+      last_error: null,
+      enabled: 1,
+    };
+
+    const stateRows = new Map();
+    const db = createFakeDb({
+      all: async (sql) => {
+        if (sql.includes("FROM sources")) return { results: [jkhedSource] };
+        return { results: [] };
+      },
+      first: async (sql, params) => {
+        if (sql.includes("FROM watcher_state")) return stateRows.get(params[0]) ?? null;
+        return null;
+      },
+      run: async (sql, params) => {
+        if (sql.includes("INSERT OR IGNORE INTO watcher_state")) {
+          const [key, updatedAt] = params;
+          if (!stateRows.has(key)) {
+            stateRows.set(key, {
+              key,
+              last_dispatched_at: null,
+              last_dispatch_reason: null,
+              last_dispatch_status: null,
+              updated_at: updatedAt,
+            });
+          }
+        } else if (sql.includes("UPDATE watcher_state") && sql.includes("AND (")) {
+          const [nowIso, fingerprint, updatedAt, key] = params;
+          stateRows.set(key, {
+            key,
+            last_dispatched_at: nowIso,
+            last_dispatch_reason: fingerprint,
+            last_dispatch_status: null,
+            updated_at: updatedAt,
+          });
+        }
+        return { success: true, meta: { changes: 1 } };
+      },
+    });
+
+    const originalFetch = globalThis.fetch;
+    const seenProbes = [];
+    const dispatched = [];
+
+    globalThis.fetch = async (input, init) => {
+      const url = typeof input === "string" ? input : input.url;
+      if (url.includes("suneha-india-relay")) {
+        seenProbes.push({ url, method: init?.method, headers: init?.headers });
+        return new Response("0123456789abcdef", {
+          status: 206,
+          headers: {
+            "last-modified": "Mon, 21 Dec 2026 14:18:20 GMT",
+            etag: '"77dca9215691dd1:0"',
+            "content-length": "16",
+            "content-range": "bytes 0-15/1077165",
+          },
+        });
+      }
+      if (url.includes("api.github.com")) {
+        dispatched.push(JSON.parse(init.body));
+        return new Response(null, { status: 204 });
+      }
+      throw new Error(`Unexpected fetch URL: ${url}`);
+    };
+
+    try {
+      const env = {
+        ...makeEnv(db),
+        GITHUB_DISPATCH_TOKEN: "ghp_test",
+        INDIA_RELAY_URL: "https://suneha-india-relay.vercel.app/api/relay",
+        INDIA_RELAY_KEY: "mumbai-secret",
+      };
+      await runHeadWatcher(env, "*/3 * * * *");
+      assert.equal(seenProbes.length, 1);
+      assert.equal(seenProbes[0].method, "GET");
+      assert.equal(seenProbes[0].headers.Range, "bytes=0-15");
+      assert.equal(dispatched.length, 1);
+      assert.deepEqual(dispatched[0].inputs, {
+        limit: "15",
+        site: "jkhed",
+        sources: "jkhed_orders",
+      });
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
   });
 });
 

@@ -780,7 +780,7 @@ fun SettingsScreen(
             item(key = "disclaimer") {
                 SettingsCard(title = "Official Sources & Disclaimer", icon = Icons.Rounded.Shield) {
                     Text(
-                        text = "JKettilah is an independent community app and does NOT represent, nor is it affiliated with or endorsed by JKSSB, JKPSC, or any government or university entity.",
+                        text = "JKettilah is an independent community app and does NOT represent, nor is it affiliated with or endorsed by JKSSB, JKPSC, JKHED, JKSED, or any government or university entity.",
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.Medium,
                         color = colors.ink,
@@ -812,6 +812,42 @@ fun SettingsScreen(
                                 siteKey = "jkpsc",
                                 displayName = "JKPSC — Official Portal",
                                 sourceUrl = "https://jkpsc.nic.in",
+                            ),
+                            OfficialSource(
+                                id = "jkhed_notifications",
+                                siteKey = "jkhed",
+                                displayName = "JKHED — Notifications",
+                                sourceUrl = "https://highereducation.jk.gov.in/notification.html",
+                            ),
+                            OfficialSource(
+                                id = "jkhed_orders",
+                                siteKey = "jkhed",
+                                displayName = "JKHED — Government Orders",
+                                sourceUrl = "https://highereducation.jk.gov.in/order.html",
+                            ),
+                            OfficialSource(
+                                id = "jksed_orders",
+                                siteKey = "jksed",
+                                displayName = "JKSED — Government Orders",
+                                sourceUrl = "https://schooleducation.jk.gov.in/gOrder2026.html",
+                            ),
+                            OfficialSource(
+                                id = "jksed_notifications",
+                                siteKey = "jksed",
+                                displayName = "JKSED — Notifications",
+                                sourceUrl = "https://schooleducation.jk.gov.in/notification.html",
+                            ),
+                            OfficialSource(
+                                id = "jksed_circulars",
+                                siteKey = "jksed",
+                                displayName = "JKSED — Circulars & Notices",
+                                sourceUrl = "https://schooleducation.jk.gov.in/circular.html",
+                            ),
+                            OfficialSource(
+                                id = "jksed_home",
+                                siteKey = "jksed",
+                                displayName = "JKSED — Homepage Flash & Alerts",
+                                sourceUrl = "https://schooleducation.jk.gov.in/home.html",
                             ),
                         )
                     }

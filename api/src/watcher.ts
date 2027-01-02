@@ -13,7 +13,14 @@ export const DEFAULT_DISPATCH_LIMIT = "15";
 // require a real HTML row delta (>= 120 bytes) before treating homepage Content-Length alone as changed.
 export const DYNAMIC_CONTENT_LENGTH_MIN_DELTA = 120;
 export const JKPSC_LOOKAHEAD_STEPS = 4;
-export const INDIA_GEOFENCED_SITES: ReadonlySet<string> = new Set(["jkpsc"]);
+export const INDIA_GEOFENCED_SITES: ReadonlySet<string> = new Set([
+  "jkpsc",
+  "jkhed",
+  "jksed",
+]);
+// Some .jk.gov.in IIS/WAF setups (e.g. highereducation.jk.gov.in) reject HTTP HEAD with 404
+// while responding 206 Partial Content with full Last-Modified/ETag/Content-Range on a 16-byte Range GET.
+export const RANGE_GET_SITES: ReadonlySet<string> = new Set(["jkhed"]);
 // Allow >= 25s so dual-stack Cloudflare edge fetches can fall back from broken .nic.in IPv6 AAAA records to IPv4.
 const HEAD_TIMEOUT_MS = 25_000;
 const GITHUB_TIMEOUT_MS = 10_000;
@@ -35,8 +42,17 @@ function parseContentLength(raw: string | null): number | null {
   return Number.isSafeInteger(parsed) ? parsed : null;
 }
 
+export function parseTotalFromContentRange(raw: string | null): number | null {
+  if (!raw) return null;
+  const match = raw.match(/\/(\d+)\s*$/);
+  if (!match?.[1]) return null;
+  const parsed = Number.parseInt(match[1], 10);
+  return Number.isSafeInteger(parsed) ? parsed : null;
+}
+
 export function extractEffectiveContentLength(headers: Headers): number | null {
   return (
+    parseTotalFromContentRange(headers.get("content-range")) ??
     parseContentLength(headers.get("x-upstream-content-length")) ??
     parseContentLength(headers.get("content-length"))
   );
@@ -334,14 +350,19 @@ async function probeSourceHead(
   }
 
   try {
+    const cleanSiteKey = source.site_key.trim().toLowerCase();
+    const useRangeGet = RANGE_GET_SITES.has(cleanSiteKey);
+    const initialHeaders = useRangeGet
+      ? { ...reqHeaders, Range: "bytes=0-15" }
+      : reqHeaders;
     const { fetchUrl, headers } = buildWatcherFetchTarget(
       source.source_url,
       source.site_key,
-      reqHeaders,
+      initialHeaders,
       env
     );
-    const resp = await fetch(fetchUrl, {
-      method: "HEAD",
+    let resp = await fetch(fetchUrl, {
+      method: useRangeGet ? "GET" : "HEAD",
       headers,
       redirect: "follow",
       signal: AbortSignal.timeout(HEAD_TIMEOUT_MS),
@@ -349,7 +370,25 @@ async function probeSourceHead(
     });
     await resp.body?.cancel();
 
-    if (resp.status !== 200 && resp.status !== 304) {
+    // Fallback for servers/WAFs that reject HEAD with 404/405/501
+    if (!useRangeGet && [404, 405, 501].includes(resp.status)) {
+      const fallbackTarget = buildWatcherFetchTarget(
+        source.source_url,
+        source.site_key,
+        { ...reqHeaders, Range: "bytes=0-15" },
+        env
+      );
+      resp = await fetch(fallbackTarget.fetchUrl, {
+        method: "GET",
+        headers: fallbackTarget.headers,
+        redirect: "follow",
+        signal: AbortSignal.timeout(HEAD_TIMEOUT_MS),
+        cf: { cacheTtl: 0 },
+      });
+      await resp.body?.cancel();
+    }
+
+    if (resp.status !== 200 && resp.status !== 206 && resp.status !== 304) {
       console.error(
         JSON.stringify({
           event: "head_watcher_unexpected_status",
@@ -383,6 +422,50 @@ async function probeSourceHead(
         changed = true;
         reason = `jkpsc_new_nid_${lookahead.highestNewNid}`;
         fingerprint = `nid=${lookahead.highestNewNid}|len=${lookahead.pdfBytes}`;
+      }
+    } else if (source.id === "jksed_orders") {
+      const currentYear = new Date(now).getUTCFullYear();
+      const urlYearMatch = source.source_url.match(/gOrder(20\d{2})\.html/i);
+      const configuredYear = urlYearMatch?.[1]
+        ? Number.parseInt(urlYearMatch[1], 10)
+        : currentYear;
+      if (currentYear > configuredYear) {
+        const rolloverUrl = `https://schooleducation.jk.gov.in/gOrder${currentYear}.html`;
+        const rolloverTarget = buildWatcherFetchTarget(
+          rolloverUrl,
+          source.site_key,
+          {
+            "User-Agent": WATCHER_USER_AGENT,
+            "Cache-Control": "no-cache",
+          },
+          env
+        );
+        const rolloverResp = await fetch(rolloverTarget.fetchUrl, {
+          method: "HEAD",
+          headers: rolloverTarget.headers,
+          redirect: "follow",
+          signal: AbortSignal.timeout(HEAD_TIMEOUT_MS),
+          cf: { cacheTtl: 0 },
+        }).catch(() => null);
+        if (rolloverResp) {
+          await rolloverResp.body?.cancel();
+          const ct = (rolloverResp.headers.get("content-type") ?? "").toLowerCase();
+          if (rolloverResp.status === 200 && ct.includes("html")) {
+            await env.DB.prepare(
+              `UPDATE sources
+               SET source_url = ?,
+                   last_modified_header = NULL,
+                   last_etag = NULL,
+                   last_content_length = NULL
+               WHERE id = ?`
+            )
+              .bind(rolloverUrl, source.id)
+              .run();
+            changed = true;
+            reason = `jksed_year_rollover_${currentYear}`;
+            fingerprint = `rollover=${currentYear}|etag=${rolloverResp.headers.get("etag") ?? ""}`;
+          }
+        }
       }
     }
 

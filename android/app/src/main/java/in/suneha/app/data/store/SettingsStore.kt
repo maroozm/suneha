@@ -79,7 +79,7 @@ data class UserPreferences(
         unreadInboxNotices(notices, this)
 
     companion object {
-        val DEFAULT_KNOWN_SITES = setOf("jkssb", "jkpsc")
+        val DEFAULT_KNOWN_SITES = setOf("jkssb", "jkpsc", "jkhed", "jksed")
 
         val DEFAULT_ALERT_CATEGORIES: Set<String> = FcmTopicManager.ALL_CATEGORIES.toSet()
 

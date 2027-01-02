@@ -1531,19 +1531,32 @@ private fun WebsitePickerBeaconStage(
                     }
                 }
 
-                // Material You Website Subscription Buttons (2-up row for JKSSB, JKPSC, etc.)
-                Row(
+                // Material You Website Subscription Buttons (2x2 grid for 4+ portals, single row for <=3)
+                val visiblePortals = portals.take(4)
+                val rows = if (visiblePortals.size >= 4) {
+                    visiblePortals.chunked(2)
+                } else {
+                    listOf(visiblePortals)
+                }
+                Column(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    portals.take(3).forEach { portal ->
-                        MaterialYouWebsiteButton(
-                            portal = portal,
-                            subscribed = portal.siteKey !in mutedSites,
-                            compact = true,
-                            onClick = { onToggleSite(portal.siteKey) },
-                            modifier = Modifier.weight(1f),
-                        )
+                    rows.forEach { rowPortals ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            rowPortals.forEach { portal ->
+                                MaterialYouWebsiteButton(
+                                    portal = portal,
+                                    subscribed = portal.siteKey !in mutedSites,
+                                    compact = true,
+                                    onClick = { onToggleSite(portal.siteKey) },
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                        }
                     }
                 }
             }

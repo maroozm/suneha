@@ -30,6 +30,8 @@ def test_resolve_effective_pdf_cutoff_combines_floor_and_rolling_window() -> Non
 def test_site_requires_indian_ip_uses_registered_adapters() -> None:
     assert site_requires_indian_ip("jkpsc") is True
     assert site_requires_indian_ip("JKPSC") is True
+    assert site_requires_indian_ip("jkhed") is True
+    assert site_requires_indian_ip("jksed") is True
     assert site_requires_indian_ip("jkssb") is False
     assert site_requires_indian_ip("unknown_org") is False
 
@@ -113,6 +115,16 @@ def test_probe_pdf_liveness_jkpsc_empty_downloader_and_405_fallback() -> None:
                 client,
                 "https://portal.example.gov.in/notice.pdf",
                 "custom",
+                confirm_delay_seconds=0,
+            )
+            == "alive"
+        )
+        # JKHED skips HEAD altogether and verifies via 16-byte Range GET
+        assert (
+            probe_pdf_liveness(
+                client,
+                "https://highereducation.jk.gov.in/pdf/475_JKHE_2026.pdf",
+                "jkhed",
                 confirm_delay_seconds=0,
             )
             == "alive"
